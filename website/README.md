@@ -54,7 +54,7 @@ Before using live recall generation:
 
 1. Apply `server/recall-schema.sql` (if `recall_generations` already exists, apply only the new `study_records` section) to the study's Supabase database.
 2. Configure server-only `OPENAI_API_KEY` and `SUPABASE_SERVICE_ROLE_KEY`, and server-only `SUPABASE_URL`. Never give the secret keys a `VITE_` prefix.
-3. Deploy with Vercel's project root set to `website`, so `api/recall.mjs` is served alongside the app. `RECALL_MODEL` optionally changes the default model.
+3. Deploy with Vercel's project root set to `website`, so `api/recall.mjs` is served alongside the app.
 
 Local Vite serves the same endpoint. Preview defaults to clearly labelled example questions and no database writes. To test actual story-based generation locally, set `RECALL_PREVIEW_LIVE=true` and `OPENAI_API_KEY` in `.env.local`, then restart the server. This incurs API usage but still does not write to Supabase. Private database writes and denial of public access were verified using synthetic test records; live provider calls were verified with the Vercel-configured OpenAI key on 2026-11-16.
 
@@ -116,7 +116,7 @@ The OpenAI key is configured server-side for Production and for Preview on `main
 
 ## Real backend testing (2026-11-16)
 
-The basic condition uses AI in both drafts. Writing defaults to `gpt-6-luna`; quiz generation defaults to `gpt-6.1-sol`. Both requests use low reasoning effort, and model IDs can be overridden with `WRITING_MODEL` and `RECALL_MODEL`.
+The basic condition uses AI in both drafts. Writing and quiz generation both use `gpt-6.2-sol` with low reasoning effort (fixed in code; `WRITING_MODEL` and `RECALL_MODEL` are ignored).
 
 An isolated CLI test deployment overrides `STUDY_MODE=test`, `STUDY_TEST_OPEN_ENTRY=true`, `STUDY_ENROLLMENT_OPEN=true`, `STUDY_AI_ACCESS=both`, and runtime/build-time `VITE_HOSTED_PREVIEW=false`. It opens without a login and uses real AI and Supabase storage. All sessions receive generated TEST IDs and `test_session=true`. Project-level walkthrough settings remain unchanged. Do not send Prolific participants to this test deployment.
 

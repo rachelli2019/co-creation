@@ -19,19 +19,18 @@ test('AI schedule and server deadlines are enforced',()=>{
  const s={ai_access:'rough',rough_started_at:new Date(1000).toISOString()};
  assert.equal(Boolean(phaseAllowed(s,'rough',2000)),true);
  assert.equal(Boolean(phaseAllowed(s,'final',2000)),false);
- assert.equal(Boolean(phaseAllowed(s,'rough',601001)),false);
+ assert.equal(Boolean(phaseAllowed(s,'rough',721001)),false);
  assert.equal(Boolean(phaseAllowed({...s,final_started_at:new Date().toISOString()},'rough',2000)),false);
 });
 test('closed enrollment does not contact a provider',async()=>{
  assert.equal((await studyRequest({action:'start'},{env})).status,403);
 });
-test('Prolific eligibility requires exact participant, study, active submission',async()=>{
- const body={prolificId:'a'.repeat(24),prolificSessionId:'b'.repeat(24),studyId:'c'.repeat(24)};
- const settings={PROLIFIC_API_TOKEN:'test',PROLIFIC_STUDY_ID:body.studyId};
- const valid={participant:body.prolificId,study_id:body.studyId,status:'ACTIVE'};
- assert.equal(await verifyProlific(body,settings,async()=>Response.json(valid)),true);
- assert.equal(await verifyProlific(body,settings,async()=>Response.json({...valid,participant:'other'})),false);
- assert.equal(await verifyProlific(body,settings,async()=>Response.json({...valid,status:'APPROVED'})),false);
+test('Prolific entry needs well-formed PROLIFIC_PID and SESSION_ID and never calls Prolific',()=>{
+ assert.equal(verifyProlific({prolificId:'a'.repeat(24),prolificSessionId:'B'.repeat(24)}),true);
+ assert.equal(verifyProlific({prolificId:'a'.repeat(24)}),false); // SESSION_ID required
+ assert.equal(verifyProlific({prolificId:'a'.repeat(24),prolificSessionId:'{{%SESSION_ID%}}'}),false);
+ assert.equal(verifyProlific({prolificId:'{{%PROLIFIC_PID%}}',prolificSessionId:'b'.repeat(24)}),false);
+ assert.equal(verifyProlific({prolificId:'a'.repeat(23),prolificSessionId:'b'.repeat(24)}),false);
 });
 
 test('hosted walkthrough opens without an invitation and never contacts storage or models',async()=>{
@@ -107,8 +106,8 @@ test('server chooses preview/pilot/test labels, ignores client main label, and o
   assert.equal(response.status,200);assert.equal(response.data.dataKind,expected);assert.equal(saved.data_kind,expected);
  }
  const session={ai_access:'both',rough_started_at:new Date(1000).toISOString()};
- assert.ok(phaseAllowed({...session,data_kind:'preview'},'rough',700000));
- for(const kind of ['pilot','test','main'])assert.ok(!phaseAllowed({...session,data_kind:kind},'rough',700000));
+ assert.ok(phaseAllowed({...session,data_kind:'preview'},'rough',730000));
+ for(const kind of ['pilot','test','main'])assert.ok(!phaseAllowed({...session,data_kind:kind},'rough',730000));
 });
 
 test('interaction ingest binds session server-side, validates data and requests retry deduplication',async t=>{
@@ -122,6 +121,7 @@ test('interaction ingest binds session server-side, validates data and requests 
  assert.equal((await studyRequest({action:'events',items:[event]},{env,cookie})).status,200);
  assert.equal(JSON.parse(writes[0].options.body)[0].session_id,id);
  assert.match(writes[0].options.headers.Prefer,/ignore-duplicates/);
+ assert.equal((await studyRequest({action:'events',items:[{...event,event_id:crypto.randomUUID(),type:'chat_response_copied',target:'chat',payload:{requestNumber:1,length:10}}]},{env,cookie})).status,200);writes.pop();
  assert.equal((await studyRequest({action:'events',items:[{...event,phase:'invalid'}]},{env,cookie})).status,400);
  assert.equal((await studyRequest({action:'events',items:[event]},{env})).status,403);
  assert.equal(writes.length,1);
@@ -131,7 +131,7 @@ test('rough draft save rejects whitespace and records time beyond the deadline',
  const {dispatch}=await import('../server/http.mjs');
  let saved;
  t.mock.method(globalThis,'fetch',async(url,options)=>{
-  if(url.includes('/sessions?'))return Response.json([{id,rough_started_at:new Date(Date.now()-610000).toISOString(),expires_at:new Date(Date.now()+60000).toISOString()}]);
+  if(url.includes('/sessions?'))return Response.json([{id,rough_started_at:new Date(Date.now()-730000).toISOString(),expires_at:new Date(Date.now()+60000).toISOString()}]);
   if(options.method==='POST')saved=JSON.parse(options.body);
   return Response.json([]);
  });
@@ -190,4 +190,30 @@ test('personal pilot invitations bind identity and condition and resume one sess
  assert.ok(resumed.cookie);
  assert.equal(sessions.length,2);
  assert.equal((await studyRequest({action:'start',pilot:'second'},{env:settings,cookie:first.cookie.split(';')[0]})).status,403);
+});
+
+test('pilot invitations do not time out but bans still end them', async t => {
+ const sessions=[];
+ const settings={...env,STUDY_MODE:'test',STUDY_DATA_KIND:'pilot',STUDY_ENROLLMENT_OPEN:'true',PILOT_INVITATIONS:JSON.stringify({late:{id:'LAB-QA-09',condition:'final'},banned:{id:'LAB-QA-10',condition:'rough'}})};
+ t.mock.method(globalThis,'fetch',async(url,options={})=>{
+  const params=new URL(url).searchParams;
+  const match=s=>params.has('prolific_id') ? 'eq.'+s.prolific_id===params.get('prolific_id') : 'eq.'+s.id===params.get('id');
+  if(options.method==='POST') {
+   if(url.includes('/sessions'))sessions.push(JSON.parse(options.body));
+   return Response.json([]);
+  }
+  if(options.method==='PATCH') {sessions.filter(match).forEach(s=>Object.assign(s,JSON.parse(options.body)));return Response.json([]);}
+  return Response.json(sessions.filter(match).filter(s=>!params.has('revoked')||!s.revoked));
+ });
+ const first=await studyRequest({action:'start',pilot:'late'},{env:settings});
+ assert.match(first.cookie,/Max-Age=31536000/);
+ assert.ok(Date.parse(sessions[0].expires_at)>Date.now()+30*86400000);
+ sessions[0].expires_at=new Date(Date.now()-1000).toISOString();
+ const resumed=await studyRequest({action:'start',pilot:'late'},{env:settings});
+ assert.equal(resumed.status,200);
+ assert.equal(resumed.data.sessionId,first.data.sessionId);
+ assert.ok(Date.parse(sessions[0].expires_at)>Date.now());
+ await studyRequest({action:'start',pilot:'banned'},{env:settings});
+ sessions[1].revoked=true;
+ assert.equal((await studyRequest({action:'start',pilot:'banned'},{env:settings})).status,403);
 });

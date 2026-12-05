@@ -24,7 +24,7 @@ export function useWritingLog(sessionId:string|null|undefined,phase:string,enabl
   const click=(e:Event)=>{
    const button=e.target instanceof Element?e.target.closest('button'):null;
    const label=button?.textContent?.trim();
-   if(label&&['Add to draft','Add draft to prompt','Add outline to prompt'].includes(label))record('shortcut','page',{action:label,requestNumber:button?.dataset.requestNumber ? Number(button.dataset.requestNumber) : null});
+   if(label&&['Add to draft','Add draft to prompt','Add outline to prompt','Add outline to chatbox'].includes(label))record('shortcut','page',{action:label,requestNumber:button?.dataset.requestNumber ? Number(button.dataset.requestNumber) : null});
   };
   const visibility=()=>{record('visibility','page',{state:document.visibilityState});void flushInteractions(sessionId).catch(()=>{});};
   const events=['keydown','keyup','beforeinput','focus','blur','select'];

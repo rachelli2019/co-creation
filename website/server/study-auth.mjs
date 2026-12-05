@@ -5,9 +5,9 @@ export function equalSecret(a, b) {
  const x = Buffer.from(a), y = Buffer.from(b);
  return x.length === y.length && timingSafeEqual(x,y);
 }
-export function issueSession(id, env, now = Date.now(), mode = 'study') {
+export function issueSession(id, env, now = Date.now(), mode = 'study', ttlMs = 7200000) {
  if (!env.STUDY_SESSION_SECRET || env.STUDY_SESSION_SECRET.length < 32) throw new Error('Session signing is not configured');
- const data = Buffer.from(JSON.stringify({id, exp: now + 7200000, mode})).toString('base64url');
+ const data = Buffer.from(JSON.stringify({id, exp: now + ttlMs, mode})).toString('base64url');
  return `${data}.${createHmac('sha256', env.STUDY_SESSION_SECRET).update(data).digest('base64url')}`;
 }
 export function readSession(cookie, env, now = Date.now()) {

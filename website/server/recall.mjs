@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { RECALL_PROMPT, RECALL_PROMPT_VERSION, RECALL_CATEGORIES, RECALL_FORMAT_INSTRUCTIONS } from './recall-prompt.mjs';
+import { RECALL_PROMPT, RECALL_PROMPT_VERSION, RECALL_CATEGORIES, RECALL_FORMAT_INSTRUCTIONS, RECALL_DIFFICULTY, brainstormText } from './recall-prompt.mjs';
 
 export const questionSchema = {
   type: 'object', additionalProperties: false, required: ['questions'], properties: {
@@ -26,28 +26,36 @@ export function validateQuestions(value) {
   });
   return value.questions;
 }
-export async function generateQuestions(story, env, fetchImpl = fetch) {
+export async function generateQuestions(story, env, fetchImpl = fetch, brainstorm = '') {
   if (!env.OPENAI_API_KEY) throw new Error('Recall generation is not configured');
-  const prompt = env.RECALL_PROMPT || RECALL_PROMPT;
+  const prompt = RECALL_PROMPT; // fixed in code (env RECALL_PROMPT is ignored so the brainstorm is always included)
   if (!prompt.includes('[STORY]')) throw new Error('Recall prompt must contain [STORY]');
-  const model = env.RECALL_MODEL || 'gpt-6.1-sol';
+  const model = 'gpt-6.2-sol'; // Same model as the writing assistant; not overridable by env.
   const response = await fetchImpl('https://api.openai.com/v1/chat/completions', {
     method: 'POST', signal: AbortSignal.timeout(45000),
     headers: {'Content-Type': 'application/json', Authorization: `Bearer ${env.OPENAI_API_KEY}`},
     body: JSON.stringify({model, store: false, reasoning_effort: 'low', messages: [
       {role: 'system', content: `${RECALL_FORMAT_INSTRUCTIONS}\nCategories: ${RECALL_CATEGORIES.join(', ')}`},
-      {role: 'user', content: prompt.replace('[STORY]', () => `<story>\n${story}\n</story>`)},
+      {role: 'user', content: prompt.replace(/\[(BRAINSTORM|STORY)\]/g, (_, key) => key === 'STORY' ? `<story>\n${story}\n</story>` : `<brainstorm>\n${brainstormText(brainstorm) || '(No brainstorm was written.)'}\n</brainstorm>`)},
     ], response_format: {type: 'json_schema', json_schema: {name: 'story_recall', strict: true, schema: questionSchema}}}),
   });
   if (!response.ok) throw new Error(`Recall provider returned ${response.status}`);
   const data = await response.json();
   const choice = data.choices?.[0];
   if (choice?.finish_reason !== 'stop' || choice.message?.refusal) throw new Error('Recall generation was incomplete or refused');
-  return {questions: validateQuestions(JSON.parse(choice.message.content)), model, prompt, promptVersion: RECALL_PROMPT_VERSION};
+  // Store each question's intended difficulty with it (never sent to participants).
+  const questions = validateQuestions(JSON.parse(choice.message.content)).map((q, i) => ({...q, difficulty: RECALL_DIFFICULTY[i]}));
+  return {questions, model, prompt, promptVersion: RECALL_PROMPT_VERSION};
 }
 export function scoreQuestions(questions, answers) {
   if (!Array.isArray(answers) || answers.length !== 5 || answers.some(a => !Number.isInteger(a) || a < 0 || a > 4)) throw new Error('Answer all five questions');
-  return {answers, correct: answers.map((a, i) => a === questions[i].correctIndex), score: answers.filter((a, i) => a === questions[i].correctIndex).length, total: 5};
+  const correct = answers.map((a, i) => a === questions[i].correctIndex);
+  const result = {answers, correct, score: correct.filter(Boolean).length, total: 5};
+  if (questions.every(q => q.difficulty)) {
+   const part = level => ({score: correct.filter((c, i) => c && questions[i].difficulty === level).length, total: questions.filter(q => q.difficulty === level).length});
+   result.byDifficulty = {easy: part('easy'), difficult: part('difficult')};
+  }
+  return result;
 }
 export function mockQuestions() {
   return [
@@ -86,6 +94,13 @@ async function database(env, path, options = {}) {
     apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
     'Content-Type': 'application/json', Prefer: 'return=representation', ...options.headers,
   }});
+}
+// The participant's outline, saved with the rough draft; used so quiz questions can avoid it.
+async function loadBrainstorm(env, sessionId) {
+  const response = await database(env, `study_records?session_id=eq.${sessionId}&kind=eq.rough_draft&select=payload`);
+  if (!response.ok) throw new Error('Could not load brainstorm');
+  const brainstorm = (await response.json())[0]?.payload?.brainstorm;
+  return typeof brainstorm === 'string' ? brainstorm : '';
 }
 const publicResult = record => ({id: record.id, simulated: record.simulated || false,
   questions: record.questions.map(({category, question, choices}, i) => ({id: `recall_${i + 1}`, category, question, choices: [...choices, 'None of the above']}))});
@@ -178,7 +193,7 @@ export async function recallRequest(body, {env = process.env, allowPreview = fal
     try {
       const result = preview && env.RECALL_PREVIEW_LIVE !== 'true'
         ? {questions: mockQuestions(), model: 'simulated', prompt: RECALL_PROMPT, promptVersion: RECALL_PROMPT_VERSION}
-        : await generate(record.story, env);
+        : await generate(record.story, env, fetch, preview ? '' : await loadBrainstorm(env, record.session_id || body.sessionId));
       record = {...record, ...result, simulated: result.model === 'simulated', status: 'ready'};
       if (preview) {
         // Preview data is ephemeral and bounded; production uses the database.

@@ -1,7 +1,73 @@
-import {randomUUID} from 'node:crypto';
+import {randomUUID,randomInt} from 'node:crypto';
 import {database, equalSecret, issueSession, requireSession, readSession, COOKIE} from './study-auth.mjs';
 import {NOUNS, NOUN_PROMPT, NOUN_PROMPT_VERSION, writingPrompt} from './random-noun.mjs';
+// Pilot uses one fixed writing model for every session (including ones enrolled under gpt-6-luna).
+const WRITING_MODEL = 'gpt-6.2-sol';
+// Reads an OpenAI chat-completions SSE stream, forwarding text deltas; returns the same shape as a non-streamed response.
+async function readChatStream(response,onDelta) {
+ const decoder=new TextDecoder(); let buffer='', content='', model=WRITING_MODEL, usage=null, finish=null;
+ const handle=line=>{
+  if(!line.startsWith('data:'))return; const payload=line.slice(5).trim(); if(!payload||payload==='[DONE]')return;
+  const chunk=JSON.parse(payload); if(chunk.model)model=chunk.model; if(chunk.usage)usage=chunk.usage;
+  if(chunk.choices?.[0]?.finish_reason)finish=chunk.choices[0].finish_reason;
+  const delta=chunk.choices?.[0]?.delta?.content; if(typeof delta==='string'&&delta){content+=delta;onDelta(delta);}
+ };
+ for await(const part of response.body){buffer+=decoder.decode(part,{stream:true});let i;while((i=buffer.indexOf('\n'))>=0){handle(buffer.slice(0,i).trim());buffer=buffer.slice(i+1);}}
+ handle(buffer.trim());
+ return {model,usage,choices:[{message:{content},finish_reason:finish}]};
+}
 const ok = data => ({status:200,data});
+
+// Cost guardrail: cumulative per-participant allowance across phases and sessions.
+// Output tokens include hidden reasoning. No turn limit; each reply may use all remaining output.
+export const AI_INPUT_ALLOWANCE = 250000, AI_OUTPUT_ALLOWANCE = 150000; // $0.50 + $1.50 = $2.00 at gpt-6.2-sol rates ($2 / $10 per 1M)
+const MODEL_MAX_OUTPUT = 128000; // gpt-6.2-sol rejects larger max_completion_tokens
+const EXHAUSTED = 'Your AI allowance has been used. You can keep writing and submit your story.';
+const BUSY = 'An earlier AI request is still processing. Please wait a moment and try again.';
+async function chatWithAllowance(body,session,env,onDelta) {
+ const sessionIds=(await rows(env,`sessions?prolific_id=eq.${encodeURIComponent(session.prolific_id)}&select=id`)).map(x=>x.id);
+ if(!sessionIds.includes(session.id))sessionIds.push(session.id);
+ const all=await rows(env,`ai_requests?session_id=in.(${sessionIds.join(',')})&select=session_id,request_number,phase,prompt,response,input_tokens,output_tokens,settled_at,created_at&order=created_at.asc`);
+ // Unsettled rows stay charged at their reservation (also if a server instance crashed mid-request).
+ if(all.some(x=>x.input_tokens!=null&&!x.settled_at&&Date.now()-Date.parse(x.created_at)<600000)) return ok({error:BUSY});
+ const inputLeft=AI_INPUT_ALLOWANCE-all.reduce((n,x)=>n+(x.input_tokens||0),0);
+ const outputLeft=AI_OUTPUT_ALLOWANCE-all.reduce((n,x)=>n+(x.output_tokens||0),0);
+ if(inputLeft<=0||outputLeft<=0) return ok({blocked:true,error:EXHAUSTED});
+ const previous=all.filter(x=>x.session_id===session.id).sort((a,b)=>a.request_number-b.request_number);
+ const history=previous.filter(x=>x.response&&(session.ai_access==='both'||x.phase===body.phase)).flatMap(x=>[{role:'user',content:x.prompt},{role:'assistant',content:x.response}]);
+ const messages=[{role:'system',content:writingPrompt(session)},...history,{role:'user',content:body.message}];
+ const estimate=Math.ceil(JSON.stringify(messages).length/3); // conservative pre-check; replaced by actual usage
+ if(estimate>inputLeft) return ok({error:'This message and the conversation so far are longer than your remaining AI allowance. Try a shorter message. You can keep writing and submit your story.'});
+ const n=previous.reduce((m,x)=>Math.max(m,x.request_number),0)+1;
+ const reserved=await database(env,'ai_requests',{method:'POST',body:JSON.stringify({session_id:session.id,request_number:n,phase:body.phase,prompt:body.message,input_tokens:estimate,output_tokens:outputLeft})});
+ if(reserved.status===409) return ok({error:BUSY});
+ if(!reserved.ok) throw new Error('Could not reserve AI request');
+ // Keep sessions.writing_model equal to the model actually serving this participant.
+ if(session.writing_model!==WRITING_MODEL){await rows(env,`sessions?id=eq.${session.id}`,{method:'PATCH',body:JSON.stringify({writing_model:WRITING_MODEL})});session.writing_model=WRITING_MODEL;}
+ const settle=fields=>rows(env,`ai_requests?session_id=eq.${session.id}&request_number=eq.${n}`,{method:'PATCH',body:JSON.stringify({...fields,settled_at:new Date().toISOString()})});
+ const stream=typeof onDelta==='function';
+ let response;
+ try {
+  response=await fetch('https://api.openai.com/v1/chat/completions',{method:'POST',signal:AbortSignal.timeout(280000),headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.OPENAI_API_KEY}`},body:JSON.stringify({
+   model:WRITING_MODEL,store:false,reasoning_effort:'low',max_completion_tokens:Math.min(outputLeft,MODEL_MAX_OUTPUT),messages,...(stream?{stream:true,stream_options:{include_usage:true}}:{})
+  })});
+ } catch(error) { await settle({}); throw error; } // unknown charge: keep the full reservation
+ if(!response.ok) {
+  await settle({input_tokens:0,output_tokens:0});
+  console.error('Writing provider returned',response.status,(await response.text().catch(()=>'')).slice(0,500));
+  return {status:503,data:{error:'The AI writing assistant could not respond. Please try again in a moment.'}};
+ }
+ let data;
+ try { data=stream?await readChatStream(response,onDelta):await response.json(); }
+ catch(error) { await settle({}); throw error; }
+ const content=data.choices?.[0]?.message?.content||'';
+ const usage=data.usage, metered=Number.isSafeInteger(usage?.prompt_tokens)&&Number.isSafeInteger(usage?.completion_tokens);
+ await settle({...(metered?{input_tokens:usage.prompt_tokens,output_tokens:usage.completion_tokens}:{}),...(content?{response:content,response_at:new Date().toISOString()}:{})});
+ const inputRemaining=inputLeft-(metered?usage.prompt_tokens:estimate), outputRemaining=outputLeft-(metered?usage.completion_tokens:outputLeft);
+ const blocked=inputRemaining<=0||outputRemaining<=0;
+ if(!content) return ok({blocked,error:blocked?EXHAUSTED:'The assistant did not return any text. Please try again.'});
+ return ok({content,model:data.model,requestNumber:n,blocked,inputRemaining,outputRemaining,...(blocked?{error:EXHAUSTED}:{})});
+}
 const denied = (error='This study link is not currently available.') => ({status:403,data:{error}});
 async function rows(env,path,options) {
  const r = await database(env,path,options);
@@ -12,19 +78,28 @@ export function phaseAllowed(session, phase, now=Date.now()) {
  const start = session[`${phase}_started_at`];
  return ['rough','final'].includes(phase) && !session.finished_at && !session.revoked && start &&
   (phase !== 'rough' || !session.final_started_at) &&
-  (session.ai_access === 'both' || session.ai_access === phase) && (session.data_kind === 'preview' || now < Date.parse(start)+600000);
+  (session.ai_access === 'both' || session.ai_access === phase) && (session.data_kind === 'preview' || now < Date.parse(start)+720000);
 }
-export async function verifyProlific(body,env,fetchImpl=fetch) {
- if (!env.PROLIFIC_API_TOKEN || body.studyId !== env.PROLIFIC_STUDY_ID ||
- !/^[a-f0-9]{24}$/i.test(body.prolificId || '') || !/^[a-f0-9]{24}$/i.test(body.prolificSessionId || '')) return false;
- const response = await fetchImpl(`https://api.prolific.com/api/v1/submissions/${body.prolificSessionId}/`, {
-  headers:{Authorization:`Token ${env.PROLIFIC_API_TOKEN}`}, signal:AbortSignal.timeout(15000)
- });
- if (!response.ok) return false;
- const submission = await response.json();
- return submission.participant === body.prolificId && submission.study_id === env.PROLIFIC_STUDY_ID && submission.status === 'ACTIVE';
+// Prolific external-link entry: Prolific appends PROLIFIC_PID and SESSION_ID to the study URL.
+// Both PROLIFIC_PID and SESSION_ID must be well-formed Prolific IDs (24 hex characters). No Prolific API call; STUDY_ID is ignored.
+// Each PROLIFIC_PID can enroll once (participants.prolific_id is unique).
+export function verifyProlific(body) {
+ return /^[a-f0-9]{24}$/i.test(body.prolificId || '') && /^[a-f0-9]{24}$/i.test(body.prolificSessionId || '');
 }
-export async function studyRequest(body, {env=process.env,cookie='',secure=true}={}) {
+const prolificSession = body => /^[a-f0-9]{24}$/i.test(body.prolificSessionId || '') ? body.prolificSessionId : null;
+const PILOT_SESSION_TTL_MS = 365*24*3600*1000;
+// EARLY=rough, LATE=final, CONTINUOUS=both, CONTINUOUS-RANDOM=random-noun (target 50 each, n=200).
+export const MAIN_CONDITIONS = ['rough','final','both','random-noun'];
+// Each new participant joins a condition with the fewest sessions that are finished or still in progress
+// (not banned, not expired), so returned/abandoned Prolific places free up. Ties are broken at random.
+export async function balancedCondition(env,dataKind) {
+ const now=encodeURIComponent(new Date().toISOString());
+ const taken=await rows(env,`sessions?data_kind=eq.${dataKind}&condition=in.(${MAIN_CONDITIONS.join(',')})&or=(finished_at.not.is.null,and(revoked.is.false,expires_at.gt.${now}))&select=condition`);
+ const counts=MAIN_CONDITIONS.map(c=>taken.filter(x=>x.condition===c).length), low=Math.min(...counts);
+ const options=MAIN_CONDITIONS.filter((c,i)=>counts[i]===low);
+ return options[randomInt(options.length)];
+}
+export async function studyRequest(body, {env=process.env,cookie='',secure=true,onDelta=null}={}) {
  try {
   if (!body || typeof body.action !== 'string') return {status:400,data:{error:'Invalid request'}};
   if (body.action === 'start') {
@@ -53,52 +128,80 @@ export async function studyRequest(body, {env=process.env,cookie='',secure=true}
     return {...ok({walkthrough:true,testSession:true,prolificId:'PREVIEW',group:'AI-DIV',aiAccess:condition === 'random-noun' ? 'both' : condition || 'both'}),cookie:`${COOKIE}=${signed}; HttpOnly; SameSite=Strict; Path=/; Max-Age=7200${secure?'; Secure':''}`};
    }
    const dataKind = env.STUDY_MODE === 'preview' ? 'preview' : env.STUDY_MODE === 'prolific' ? 'main' : env.STUDY_DATA_KIND === 'pilot' ? 'pilot' : 'test';
+   // Personal pilot invitations never time out: each reopen extends the session. Bans (revoked) still end it.
+   const ttl = invitation ? PILOT_SESSION_TTL_MS : 7200000;
+   const sessionCookie = sid => `${COOKIE}=${issueSession(sid,env,Date.now(),'study',ttl)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${ttl/1000}${secure?'; Secure':''}`;
    let existing = await requireSession(cookie,{},env);
    if (invitation && existing && existing.prolific_id !== invitation.id) return denied('A different participant is already using this browser. Please open your invitation in a separate browser profile.');
    if (invitation && !existing) {
     const previous = await rows(env, `sessions?prolific_id=eq.${encodeURIComponent(invitation.id)}&select=*`);
     existing = previous[0] || null;
-    if (existing && (existing.revoked || Date.parse(existing.expires_at) <= Date.now())) return denied('This pilot session has ended. Please contact the researcher if you need another test.');
+    if (existing?.revoked) return denied('This pilot session has ended. Please contact the researcher if you need another test.');
+   }
+   // Prolific participants who lost their cookie (new tab, other browser, cleared data) resume their own session by PROLIFIC_PID.
+   // A browser cookie from a different Prolific participant must never be reused for this one.
+   if (env.STUDY_MODE === 'prolific' && existing && verifyProlific(body) && existing.prolific_id !== body.prolificId) existing = null;
+   const prolificResume = env.STUDY_MODE === 'prolific' && !existing && verifyProlific(body);
+   if (prolificResume) {
+    existing = (await rows(env, `sessions?prolific_id=eq.${encodeURIComponent(body.prolificId)}&data_kind=eq.main&select=*&order=started_at.desc`))[0] || null;
+    if (existing?.revoked) return denied('This study session has ended. Please contact the researcher through Prolific.');
+   }
+   if ((invitation || prolificResume) && existing && !existing.finished_at) {
+    const expires_at = new Date(Date.now()+ttl).toISOString();
+    await rows(env,`sessions?id=eq.${existing.id}`,{method:'PATCH',body:JSON.stringify({expires_at})});
+    existing.expires_at = expires_at;
    }
    if (existing && !(env.STUDY_MODE === 'preview' && (body.restartPreview === true || (condition && (existing.condition || existing.ai_access) !== condition) || (nounOverride && existing.assigned_noun !== nounOverride)))) {
     if ((existing.data_kind || 'test') !== dataKind) return denied('Please open this study in a separate browser profile.');
     if (condition && (existing.condition || existing.ai_access) !== condition) return denied('This session already has a different condition. Use a separate browser profile for a new test session; an existing participant cannot switch conditions.');
     if (nounOverride && existing.assigned_noun !== nounOverride) return denied('This session already has a noun. Use a separate browser profile for a new pilot test.');
-    return {...ok({sessionId:existing.id,prolificId:existing.prolific_id,group:existing.group_key,aiAccess:existing.ai_access,testSession:existing.test_session,dataKind:existing.data_kind,completed:!!existing.finished_at,completionCode:existing.finished_at && !existing.test_session ? env.PROLIFIC_COMPLETION_CODE : null}), ...(invitation ? {cookie:`${COOKIE}=${issueSession(existing.id,env)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=7200${secure?'; Secure':''}`} : {})};
+    return {...ok({sessionId:existing.id,prolificId:existing.prolific_id,group:existing.group_key,aiAccess:existing.ai_access,testSession:existing.test_session,dataKind:existing.data_kind,completed:!!existing.finished_at,completionCode:existing.finished_at && !existing.test_session ? env.PROLIFIC_COMPLETION_CODE : null}), ...(invitation || prolificResume ? {cookie:sessionCookie(existing.id)} : {})};
    }
    const test = ['test','preview'].includes(env.STUDY_MODE);
    if (!test && !/^[A-Z0-9]{6,16}$/.test(env.PROLIFIC_COMPLETION_CODE || '')) return denied('Study completion is not configured.');
-   if (test ? env.STUDY_MODE !== 'preview' && env.STUDY_TEST_OPEN_ENTRY !== 'true' && !invitation && !equalSecret(body.invite,env.STUDY_INVITE_CODE) : env.STUDY_MODE !== 'prolific' || !await verifyProlific(body,env)) return denied('Please use your authorized study invitation.');
+   if (test ? env.STUDY_MODE !== 'preview' && env.STUDY_TEST_OPEN_ENTRY !== 'true' && !invitation && !equalSecret(body.invite,env.STUDY_INVITE_CODE) : env.STUDY_MODE !== 'prolific' || !verifyProlific(body)) return denied('Please use your authorized study invitation.');
    const id = randomUUID(), prolificId = test ? invitation?.id || `TEST-${randomUUID()}` : body.prolificId;
-   const signed = issueSession(id,env);
-   const selectedCondition = (manualAllowed && condition) || env.STUDY_CONDITION || env.STUDY_AI_ACCESS || 'both';
+   // Main study: balanced random assignment across the four conditions (also opt-in for QA with STUDY_ASSIGNMENT=balanced).
+   const balanced = env.STUDY_MODE === 'prolific' || env.STUDY_ASSIGNMENT === 'balanced';
+   const selectedCondition = (manualAllowed && condition) || (balanced ? await balancedCondition(env,dataKind) : env.STUDY_CONDITION || env.STUDY_AI_ACCESS || 'both');
    const access = selectedCondition === 'random-noun' ? 'both' : selectedCondition;
    if (!['rough','final','both','neither'].includes(access)) throw new Error('Invalid AI schedule');
    const group = 'AI-DIV';
    if (selectedCondition === 'random-noun') {
     const enrolled = await rows(env,'rpc/enroll_random_noun_v2',{method:'POST',body:JSON.stringify({
-     p_id:id,p_participant:prolificId,p_test:test,p_submission:test?null:body.prolificSessionId,
-     p_kind:dataKind,p_pool:test?dataKind:`main:${env.PROLIFIC_STUDY_ID}`,p_override:nounOverride,p_nouns:NOUNS,
-     p_prompt:NOUN_PROMPT,p_version:NOUN_PROMPT_VERSION,p_model:env.WRITING_MODEL||'gpt-6-luna'
+     p_id:id,p_participant:prolificId,p_test:test,p_submission:test?null:prolificSession(body),
+     p_kind:dataKind,p_pool:test?dataKind:'main',p_override:nounOverride,p_nouns:NOUNS,
+     p_prompt:NOUN_PROMPT,p_version:NOUN_PROMPT_VERSION,p_model:WRITING_MODEL
     })});
     if (!enrolled[0]?.assigned_noun) throw new Error('Could not assign noun');
+    if (invitation) await rows(env,`sessions?id=eq.${id}`,{method:'PATCH',body:JSON.stringify({expires_at:new Date(Date.now()+ttl).toISOString()})});
    } else {
    const participant = await database(env,'participants',{method:'POST',body:JSON.stringify({prolific_id:prolificId,group_key:group})});
    if (participant.status === 409) return denied('This participant has already started the study. Please contact the researcher.');
    if (!participant.ok) throw new Error('Could not enroll');
-   await rows(env,'sessions',{method:'POST',body:JSON.stringify({id,prolific_id:prolificId,group_key:group,ai_access:access,condition:selectedCondition,test_session:test,data_kind:dataKind,prolific_submission_id:test?null:body.prolificSessionId,expires_at:new Date(Date.now()+7200000).toISOString()})});
+   await rows(env,'sessions',{method:'POST',body:JSON.stringify({id,prolific_id:prolificId,group_key:group,ai_access:access,condition:selectedCondition,test_session:test,data_kind:dataKind,prolific_submission_id:test?null:prolificSession(body),writing_model:WRITING_MODEL,expires_at:new Date(Date.now()+ttl).toISOString()})});
    }
-   return {...ok({sessionId:id,prolificId,group,aiAccess:access,testSession:test,dataKind}),cookie:`${COOKIE}=${signed}; HttpOnly; SameSite=Strict; Path=/; Max-Age=7200${secure?'; Secure':''}`};
+   return {...ok({sessionId:id,prolificId,group,aiAccess:access,testSession:test,dataKind}),cookie:sessionCookie(id)};
   }
   if (env.STUDY_MODE === 'walkthrough') return denied('Preview does not save study data.');
   const session = await requireSession(cookie,body,env);
   if (!session) return denied('A valid study session is required.');
+  if(body.action==='credit_variant') {
+   // Simple randomization: a fair coin per participant, independent of condition.
+   // The result is stored once and never changes for the session.
+   if(session.credit_variant) return ok({variant:session.credit_variant});
+   const variant=randomInt(2)?'idea_primed':'unprimed';
+   const set=await rows(env,`sessions?id=eq.${session.id}&credit_variant=is.null`,{method:'PATCH',body:JSON.stringify({credit_variant:variant})});
+   if(set.length) return ok({variant});
+   const stored=(await rows(env,`sessions?id=eq.${session.id}&select=credit_variant`))[0];
+   return ok({variant:stored?.credit_variant||variant});
+  }
   if(body.action === 'events') {
    const uuid=/^[a-f0-9-]{36}$/i;
    if(!Array.isArray(body.items)||body.items.length>50||body.items.some(x=>
     !uuid.test(x.event_id)||!uuid.test(x.stream_id)||!Number.isSafeInteger(x.sequence)||x.sequence<1||
     !Number.isFinite(x.elapsed_ms)||x.elapsed_ms<0||!Number.isFinite(Date.parse(x.client_at))||
-    !['rough','final'].includes(x.phase)||!['keydown','keyup','edit','focus','blur','selection','shortcut','chat_submit','chat_response_displayed','chat_error','phase_open','checkpoint','visibility'].includes(x.type)||
+    !['rough','final'].includes(x.phase)||!['keydown','keyup','edit','focus','blur','selection','shortcut','chat_submit','chat_response_displayed','chat_response_copied','chat_attachment','chat_error','phase_open','checkpoint','visibility'].includes(x.type)||
     !['draft','chat','page'].includes(x.target)||!x.payload||typeof x.payload!=='object'||Array.isArray(x.payload)||JSON.stringify(x.payload).length>150000
    ))return {status:400,data:{error:'Invalid interaction events'}};
    if(body.items.length)await rows(env,'interaction_events?on_conflict=event_id',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=representation'},body:JSON.stringify(body.items.map(x=>({event_id:x.event_id,session_id:session.id,stream_id:x.stream_id,sequence:x.sequence,client_at:x.client_at,elapsed_ms:x.elapsed_ms,phase:x.phase,type:x.type,target:x.target,payload:x.payload,version:1})))});
@@ -128,21 +231,7 @@ export async function studyRequest(body, {env=process.env,cookie='',secure=true}
    if (!phaseAllowed(session,body.phase)) return denied('AI is not available in this section.');
    if (!env.OPENAI_API_KEY) return {status:503,data:{error:'The writing assistant is not configured yet.'}};
    if (typeof body.message !== 'string' || !body.message.trim() || body.message.length>20000) return {status:400,data:{error:'Please enter a prompt under 20,000 characters.'}};
-   const previous = await rows(env,`ai_requests?session_id=eq.${session.id}&order=request_number.asc&select=*`);
-   // A unique slot reserves budget before contacting the provider, even across server instances.
-   let slot = 0;
-   for (let n=previous.length+1;n<=15;n++) {
-    const r = await database(env,'ai_requests',{method:'POST',body:JSON.stringify({session_id:session.id,request_number:n,phase:body.phase,prompt:body.message})});
-    if(r.ok){slot=n;break;} if(r.status!==409) throw new Error('Could not reserve AI request');
-   }
-   if(!slot) return {status:429,data:{error:'The AI request limit has been reached.'}};
-   const history = previous.filter(x=>x.response && (session.ai_access==='both'||x.phase===body.phase)).flatMap(x=>[{role:'user',content:x.prompt},{role:'assistant',content:x.response}]);
-   const response = await fetch('https://api.openai.com/v1/chat/completions',{method:'POST',signal:AbortSignal.timeout(45000),headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.OPENAI_API_KEY}`},body:JSON.stringify({model:session.writing_model||env.WRITING_MODEL||'gpt-6-luna',store:false,reasoning_effort:'low',messages:[{role:'system',content:writingPrompt(session)},...history,{role:'user',content:body.message}]})});
-   if(!response.ok) throw new Error('Writing provider failed');
-   const data=await response.json(), content=data.choices?.[0]?.message?.content;
-   if(typeof content!=='string'||!content) throw new Error('Empty writing response');
-   await rows(env,`ai_requests?session_id=eq.${session.id}&request_number=eq.${slot}`,{method:'PATCH',body:JSON.stringify({response:content,response_at:new Date().toISOString()})});
-   return ok({content,model:data.model,requestNumber:slot});
+   return await chatWithAllowance(body,session,env,onDelta);
   }
   if(body.action==='finish') {
    const quiz=(await rows(env,`recall_generations?session_id=eq.${session.id}&select=story,responses`))[0];

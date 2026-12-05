@@ -1,9 +1,9 @@
 import {sameOrigin,requireSession,readSession} from './study-auth.mjs';
 import {studyRequest} from './study.mjs';
 import {recallRequest,mockQuestions,scoreQuestions} from './recall.mjs';
-export async function dispatch(path,body,req,env,allowPreview=false) {
+export async function dispatch(path,body,req,env,allowPreview=false,onDelta=null) {
  if (!sameOrigin(req)) return {status:403,data:{error:'Cross-site requests are not allowed'}};
- if(path==='/api/study') return studyRequest(body,{env,cookie:req.headers.cookie,secure:!allowPreview});
+ if(path==='/api/study') return studyRequest(body,{env,cookie:req.headers.cookie,secure:!allowPreview,onDelta});
  if (env.STUDY_MODE === 'walkthrough') {
   const token=readSession(req.headers.cookie,env);
   if (token?.mode !== 'walkthrough' || !body?.preview) return {status:403,data:{error:'A preview invitation is required'}};
@@ -23,8 +23,10 @@ export async function dispatch(path,body,req,env,allowPreview=false) {
  if(body.action==='save_record' && body.kind==='rough_draft') {
   if(typeof body.payload?.text !== 'string' || !body.payload.text.trim()) return {status:400,data:{error:'Please add your rough draft before continuing.'}};
   if(!session.rough_started_at || (session.data_kind !== 'preview' && Date.now()<Date.parse(session.rough_started_at)+300000)) return {status:403,data:{error:'Please spend at least 5 minutes on your rough draft.'}};
-  body.payload={...body.payload,aiAccess:session.ai_access,phaseSeconds:600,extraTimeMs:Math.max(0,Date.now()-Date.parse(session.rough_started_at)-600000),completedAt:new Date().toISOString()};
+  body.payload={...body.payload,aiAccess:session.ai_access,phaseSeconds:720,extraTimeMs:Math.max(0,Date.now()-Date.parse(session.rough_started_at)-720000),completedAt:new Date().toISOString()};
  }
+ // Stamp the server-assigned credit wording onto the saved survey.
+ if(body.action==='save_record' && body.kind==='survey' && body.payload && typeof body.payload==='object') body.payload={...body.payload,creditVariant:session.credit_variant||null};
  if(body.action==='generate' && (!session.final_started_at || (session.data_kind !== 'preview' && Date.now()<Date.parse(session.final_started_at)+300000))) return {status:403,data:{error:'Please complete the final draft section first.'}};
  return recallRequest({...body,sessionId:session.id},{env});
 }
@@ -38,6 +40,16 @@ export async function handle(req,res,{env=process.env,allowPreview=false,path=re
   if(body===undefined){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>500000){res.statusCode=413;res.end(JSON.stringify({error:'Request too large'}));return;}}body=JSON.parse(raw);}
   else if(typeof body==='string') body=JSON.parse(body);
   if(JSON.stringify(body||{}).length>500000){res.statusCode=413;res.end(JSON.stringify({error:'Request too large'}));return;}
+  if(path==='/api/study' && body?.action==='chat' && body.stream===true) {
+   // Newline-delimited JSON: {type:'delta',text} lines, then one {type:'done',status,data} line.
+   res.statusCode=200;res.setHeader('Content-Type','application/x-ndjson');res.setHeader('X-Accel-Buffering','no');
+   res.flushHeaders?.();
+   const line=value=>res.write(JSON.stringify(value)+'\n');
+   let result;
+   try {result=await dispatch(path,body,req,env,allowPreview,text=>line({type:'delta',text}));}
+   catch {result={status:503,data:{error:'The study service is unavailable. Please try again.'}};}
+   line({type:'done',status:result.status,data:result.data});res.end();return;
+  }
   const result=await dispatch(path,body,req,env,allowPreview);
   if(result.cookie)res.setHeader('Set-Cookie',result.cookie);
   res.statusCode=result.status;res.end(JSON.stringify(result.data));

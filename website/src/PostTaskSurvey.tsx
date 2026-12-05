@@ -1,7 +1,9 @@
 import {useSessionDraft} from './useSessionDraft';
 import { useEffect, useState } from 'react';
 import { recallApi } from './recallApi';
-import { surveyPages } from './surveyQuestions';
+import { surveyPages, CREDIT_TEXT } from './surveyQuestions';
+import type { CreditVariant } from './surveyQuestions';
+import { studyApi } from './studyApi';
 import { orderSurveyPages } from './surveyOrder';
 import type { SurveyQuestion } from './surveyQuestions';
 import { usePageThrough } from './previewMode';
@@ -12,13 +14,17 @@ export interface RecallQuestion {id: string; category: string; question: string;
 export interface RecallSet {id: string; questions: RecallQuestion[]; simulated: boolean}
 export type RecallState = {status: 'loading'} | {status: 'error'; message: string} | {status: 'ready'; data: RecallSet};
 export interface RecallScore {generationId: string; answers: number[]; correct: boolean[]; score: number; total: number; bonusCents: number; simulated: boolean}
-export interface PostTaskResponse {version: string; answers: SurveyAnswers; recall: RecallScore | {status: 'skipped_preview'}; pageThrough: boolean; surveySubmittedAt: string | null; pageOrder: string[]; questionOrder: string[]}
+export interface PostTaskResponse {version: string; creditVariant: CreditVariant | null; answers: SurveyAnswers; recall: RecallScore | {status: 'skipped_preview'}; pageThrough: boolean; surveySubmittedAt: string | null; pageOrder: string[]; questionOrder: string[]}
 
+// Renders **bold** and *italic* in survey text.
+const emphasize = (text: string) => text.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/).map((part, i) =>
+  part.startsWith('**') ? <strong key={i}>{part.slice(2, -2)}</strong> : part.startsWith('*') && part.length > 2 ? <em key={i}>{part.slice(1, -1)}</em> : part);
+const plain = (text: string) => text.replace(/\*/g, '');
 function Question({question: q, value, setValue, number}: {question: SurveyQuestion; value: SurveyAnswer | undefined; setValue: (value: SurveyAnswer) => void; number: number | string}) {
   const scalarValue = Array.isArray(value) ? '' : value ?? '';
   const selected = Array.isArray(value) ? value : [];
   return <fieldset className="border-b border-gray-200 pb-7 last:border-0">
-    <legend className="font-medium text-gray-900 mb-3">{number}. {q.text}</legend>
+    <legend className="font-medium text-gray-900 mb-3">{number}. {emphasize(q.text)}</legend>
     {q.description && <p className="text-sm text-gray-600 mb-3">{q.description}</p>}
     {q.kind === 'checklist' ? <div className="space-y-2">
       <p className="text-sm text-gray-600 mb-3">Select all that apply. Choose the first statement only if none of the others apply.</p>
@@ -35,7 +41,7 @@ function Question({question: q, value, setValue, number}: {question: SurveyQuest
         <p className="text-sm text-gray-600 mb-3">Rate from 0 to 100, considering both your contributions and the AI writing assistant’s contributions.</p>
         <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm mb-4"><span>0 = You deserve <strong>none</strong> of the credit</span><span>50 = Equal credit</span><span>100 = You deserve <strong>all</strong> the credit</span></div>
         <p className="mb-4 rounded-lg bg-indigo-50 p-4 text-sm text-gray-800"><strong>Bonus:</strong> Independent reviewers will evaluate your story and conversation with the AI writing assistant. You can earn up to <strong>$1</strong> based on how closely your answer matches their average rating. The closer the match, the higher your bonus.</p>
-        <label className="flex gap-3 items-center">Your rating <input type="number" min="0" max="100" step="1" aria-label={q.text} value={scalarValue} onChange={e => setValue(e.target.value === '' ? '' : Number(e.target.value))} className="border rounded-lg p-2 w-24" /><span>out of 100</span></label>
+        <label className="flex gap-3 items-center">Your rating <input type="number" min="0" max="100" step="1" aria-label={plain(q.text)} value={scalarValue} onChange={e => setValue(e.target.value === '' ? '' : Number(e.target.value))} className="border rounded-lg p-2 w-24" /><span>out of 100</span></label>
       </div> : <div className="flex flex-wrap gap-2">
         {Array.from({length: q.max! - q.min! + 1}, (_, i) => q.min! + i).map((n, i) => <label key={n} className={`flex-1 min-w-20 cursor-pointer rounded-lg border p-3 text-center ${value === n ? 'border-indigo-600 bg-indigo-50' : 'border-gray-300'}`}>
           <input type="radio" name={q.id} value={n} checked={value === n} onChange={() => setValue(n)} className="mr-2" />{n}
@@ -52,10 +58,22 @@ export default function PostTaskSurvey({hasAI, aiAccess, recall, preview, sessio
   const skip = usePageThrough();
   const splitStrategy = hasAI && aiAccess === 'both';
   const [localOrderSeed] = useState(() => crypto.randomUUID());
+  const variantKey = !preview && sessionId ? `${sessionId}:survey:creditVariant` : null;
+  const [creditVariant, setCreditVariant] = useSessionDraft<CreditVariant | null>(variantKey, null);
+  const [variantError, setVariantError] = useState('');
+  useEffect(() => {
+    if (creditVariant) return;
+    if (preview || !sessionId) { setCreditVariant(Math.random() < 0.5 ? 'unprimed' : 'idea_primed'); return; }
+    let live = true;
+    studyApi({action: 'credit_variant', sessionId}).then(r => { if (live && (r.variant === 'unprimed' || r.variant === 'idea_primed')) setCreditVariant(r.variant); })
+      .catch(e => { if (live) setVariantError(e instanceof Error ? e.message : 'Could not load the survey. Please retry.'); });
+    return () => { live = false; };
+  }, [creditVariant, preview, sessionId, setCreditVariant, variantError]);
   const orderedPages = orderSurveyPages(surveyPages, sessionId ?? localOrderSeed);
   let questionNumber = 0;
   const pages = orderedPages.map(p => ({...p, questions: p.questions.filter(q => !q.aiOnly || hasAI).flatMap(q => {
     const number = ++questionNumber;
+    if (q.id === 'credit') return [{...q, text: CREDIT_TEXT[creditVariant ?? 'unprimed'], number: String(number)}];
     if (q.id !== 'ai_strategy') return [{...q, number: String(number)}];
     const phases = aiAccess === 'both' ? ['rough', 'final'] : [aiAccess];
     return phases.map((phase, i) => ({...q,
@@ -82,7 +100,8 @@ export default function PostTaskSurvey({hasAI, aiAccess, recall, preview, sessio
     if (q.kind === 'choice') return typeof v === 'string' && q.choices?.includes(v);
     return q.kind === 'text' ? typeof v === 'string' && !!v.trim() : typeof v === 'number' && Number.isInteger(v) && v >= (q.kind === 'credit' ? 0 : q.min!) && v <= (q.kind === 'credit' ? 100 : q.max!);
   });
-  const canContinue = valid || (isRecall && skip);
+  const waitingForVariant = !isRecall && !creditVariant && current.questions.some(q => q.id === 'credit');
+  const canContinue = (valid && !waitingForVariant) || (isRecall && skip);
   async function next() {
     if (!canContinue) return;
     if (!isRecall && page < pages.length - 1) {setPage(p => p + 1); return;}
@@ -91,23 +110,24 @@ export default function PostTaskSurvey({hasAI, aiAccess, recall, preview, sessio
     try {
       if (!isRecall) {
         const submittedAt = new Date().toISOString();
-        await recallApi({action: 'save_record', kind: 'survey', preview, sessionId, payload: {version: '20', pageOrder, questionOrder, answers, submittedAt, pageThrough: skip}});
+        await recallApi({action: 'save_record', kind: 'survey', preview, sessionId, payload: {version: '24', creditVariant, pageOrder, questionOrder, answers, submittedAt, pageThrough: skip}});
         setSurveySubmittedAt(submittedAt);
         setPage(pages.length);
         return;
       }
       const scored = skip && !valid ? {status: 'skipped_preview' as const} : await recallApi({action: 'score', preview, sessionId, id: recall.status === 'ready' ? recall.data.id : '', answers: recall.status === 'ready' ? recall.data.questions.map(q => recallAnswers[q.id]) : []}) as RecallScore;
-      await onSubmit({version: '20', pageOrder, questionOrder, answers, recall: scored, pageThrough: skip, surveySubmittedAt});
+      await onSubmit({version: '24', creditVariant, pageOrder, questionOrder, answers, recall: scored, pageThrough: skip, surveySubmittedAt});
     } catch (e) {setError(e instanceof Error ? e.message : 'Unable to save. Please try again.');}
     finally {setSaving(false);}
   }
   return <div className="min-h-screen bg-gray-50 py-8 px-4"><main className="max-w-3xl mx-auto bg-white rounded-2xl p-6 sm:p-8 shadow">
     {!isRecall && <p className="text-sm text-gray-500 mb-2">Page {page + 1} of {pages.length}</p>}
     <h1 className="text-2xl font-semibold mb-3">{isRecall ? 'Quiz' : 'Survey'}</h1>
-    <p className="text-gray-600 mb-8">{isRecall ? 'Answer these questions from memory. Choose one answer for each question.' : current.intro || 'Please answer the following questions about your experience.'}</p>
+    <p className="text-gray-600 mb-8">{isRecall ? 'Answer these questions from memory. Choose one answer for each question.' : emphasize((hasAI && current.aiIntro) || current.intro || 'Please answer the following questions about your experience.')}</p>
     {isRecall && <p className="mb-6 rounded-lg bg-indigo-50 p-4 text-sm text-gray-800"><strong>Bonus:</strong> You will earn an extra <strong>$0.10 for each correct answer</strong>, up to <strong>$0.50</strong> for all five questions.</p>}
     <div className="space-y-7">
-      {!isRecall && current.questions.map(q => <Question key={q.id} question={q} number={q.number} value={answers[q.id]} setValue={v => setAnswers(a => ({...a, [q.id]: v}))} />)}
+      {waitingForVariant && (variantError ? <div><p role="alert" className="text-red-700">{variantError}</p><button className="mt-3 border rounded-lg px-4 py-2" onClick={() => setVariantError('')}>Retry</button></div> : <p role="status">Loading the survey…</p>)}
+      {!isRecall && !waitingForVariant && current.questions.map(q => <Question key={q.id} question={q} number={q.number} value={answers[q.id]} setValue={v => setAnswers(a => ({...a, [q.id]: v}))} />)}
       {isRecall && recall.status === 'loading' && <p role="status">Preparing your story questions… Please wait a moment.</p>}
       {isRecall && recall.status === 'error' && <div><p role="alert" className="text-red-700">{recall.message}</p><button className="mt-3 border rounded-lg px-4 py-2" onClick={onRetryQuiz}>Retry preparing quiz</button></div>}
       {isRecall && recall.status === 'ready' && <>

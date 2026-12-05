@@ -26,14 +26,14 @@ assert.equal((await request('/api/study',{action:'start'})).sessionId,sessionId)
 await request('/api/study',{action:'snapshots',items:[{phase:'brainstorm',textbox:'main',text:'SYNTHETIC TEST: Mira repairs a lighthouse lamp with her brother Theo during a storm. A brass compass helps them find the spare bulb.'}]});
 await request('/api/study',{action:'phase',phase:'rough'});
 const rough=await request('/api/study',{action:'chat',phase:'rough',message:'For a synthetic research software test, write a complete 250–300 word first-person short story. My name is Mira. My brother Theo and I repair a lighthouse lamp during a storm in a single afternoon. A brass compass helps us find the spare bulb. Return only the story.'});
-assert.ok(rough.content.length>100);assert.ok(rough.model.startsWith('gpt-6-luna'));console.log('PASS: real rough-draft assistant reply saved');
+assert.ok(rough.content.length>100);assert.ok(rough.model.startsWith('gpt-6.2-sol'));console.log('PASS: real rough-draft assistant reply saved');
 await request('/api/recall',{action:'save_record',kind:'rough_draft',payload:{text:rough.content,transcript:[],completedAt:new Date().toISOString()}},403);
 await advance('rough_started_at',601);
 await request('/api/recall',{action:'save_record',kind:'rough_draft',payload:{text:rough.content,transcript:[{role:'assistant',content:rough.content}],completedAt:new Date().toISOString(),brainstorm:'Synthetic lighthouse outline'}});
 await request('/api/study',{action:'phase',phase:'final'});
 await request('/api/study',{action:'chat',phase:'rough',message:'This phase must be blocked.'},403);
 const final=await request('/api/study',{action:'chat',phase:'final',message:'Polish the short story from our previous messages. Preserve the narrator, sibling, setting, compass, and events. Keep it 250–300 words. Return only the final story.'});
-assert.ok(final.content.length>100);assert.ok(final.model.startsWith('gpt-6-luna'));console.log('PASS: real final-draft assistant reply using saved conversation');
+assert.ok(final.content.length>100);assert.ok(final.model.startsWith('gpt-6.2-sol'));console.log('PASS: real final-draft assistant reply using saved conversation');
 await advance('final_started_at',301);
 const survey={version:'18',answers:{synthetic:true,credit:50},submittedAt:new Date().toISOString()};
 const generation=request('/api/recall',{action:'generate',story:final.content});
@@ -41,7 +41,7 @@ await request('/api/recall',{action:'save_record',kind:'survey',payload:survey})
 const quiz=await generation;assert.equal(quiz.simulated,false);assert.equal(quiz.questions.length,5);
 for(const q of quiz.questions){assert.equal(q.choices.length,5);assert.equal(q.correctIndex,undefined);assert.equal(q.evidence,undefined);}
 const generated=(await rows(`recall_generations?session_id=eq.${sessionId}&select=*`))[0];
-assert.equal(generated.story,final.content);assert.equal(generated.status,'ready');assert.equal(generated.model,'gpt-6.1-sol');
+assert.equal(generated.story,final.content);assert.equal(generated.status,'ready');assert.equal(generated.model,'gpt-6.2-sol');
 assert.equal((await request('/api/recall',{action:'generate',story:final.content})).id,quiz.id);
 const answers=generated.questions.map(q=>q.correctIndex);
 const score=await request('/api/recall',{action:'score',id:quiz.id,answers});assert.equal(score.score,5);assert.equal(score.bonusCents,50);

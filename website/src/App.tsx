@@ -10,7 +10,7 @@ import { usePageThrough, previewEnabled } from './previewMode';
 import PostTaskSurvey from './PostTaskSurvey';
 import { recallApi } from './recallApi';
 import type { RecallState, PostTaskResponse } from './PostTaskSurvey';
-import { studyApi } from './studyApi';
+import { studyApi, studyChatStream } from './studyApi';
 import { startStudy } from './StudyAccess';
 import { PHASE_SECONDS, aiEnabled, parseAIAccess } from './writingConfig';
 import type { AIAccess, WritingPhase } from './writingConfig';
@@ -51,9 +51,51 @@ type GroupKey = "AI-DIV" | "AI-CONV" | "SELF-DIV" | "SELF-CONV";
 
 
 const todayISO = () => new Date().toISOString();
+const BRAINSTORM_SECONDS = 6 * 60;
+
+// Pastes at least this long go into the chat as a "Pasted text" chip instead of the textbox.
+const PASTE_CHIP_CHARS = 500;
+const wordTotal = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
+const PastedChip: React.FC<{text: string; onRemove?: () => void}> = ({text, onRemove}) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="rounded-xl border border-gray-300 bg-white text-xs text-gray-700 max-w-full">
+      <div className="flex items-center gap-2 px-2.5 py-1.5">
+        <button type="button" className="flex min-w-0 items-center gap-1.5 text-left" onClick={() => setOpen(o => !o)} aria-expanded={open} title={open ? 'Hide pasted text' : 'Show pasted text'}>
+          <span aria-hidden="true">📄</span>
+          <span className="font-semibold">Pasted text</span>
+          <span className="text-gray-500 whitespace-nowrap">· {wordTotal(text)} words</span>
+          <span className="truncate text-gray-400 max-w-[14rem]">{text.trim().slice(0, 60)}</span>
+        </button>
+        {onRemove && <button type="button" className="ml-auto shrink-0 rounded-full px-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900" onClick={onRemove} aria-label="Remove pasted text">×</button>}
+      </div>
+      {open && <div className="max-h-48 overflow-y-auto whitespace-pre-wrap border-t border-gray-200 px-2.5 py-2 text-gray-700">{text}</div>}
+    </div>
+  );
+};
+
+const joinMessage = (typed: string, attachments: string[]) => [typed, ...attachments].filter(Boolean).join('\n\n');
+const stripAttachments = (content: string, attachments: string[]) => {
+  const tail = attachments.join('\n\n');
+  return content.endsWith(tail) ? content.slice(0, content.length - tail.length).trimEnd() : content;
+};
+
+const StorySuggestions = () => (
+  <div className="mb-4 px-3 py-2 bg-blue-50 border border-blue-200 rounded-lg text-sm text-blue-900">
+    <span className="font-bold">📖 Story Suggestions (optional):</span> write a story that takes place over <span className="font-semibold">no more than one day</span> and centers on a <span className="font-semibold">decision or dilemma</span>.
+  </div>
+);
 
 // Database access is server-only; participants never receive database credentials.
+// Editors register a capture so their latest text is queued before a ban revokes the session.
+const banCaptures = new Set<() => void>();
+let activeSessionId: string | null = null;
+let sessionRevoked = false;
 async function banParticipant(_prolificId: string) {
+  banCaptures.forEach(capture => {try {capture();} catch {/* keep banning even if a capture fails */}});
+  await Promise.allSettled([flushSnapshots(), flushInteractions(activeSessionId)]);
+  sessionRevoked = true;
+  snapshotBuffer.length = 0;
   await studyApi({action: 'ban'});
 }
 
@@ -72,7 +114,7 @@ function flushSnapshots(): Promise<void> {
   return flushing.then(() => snapshotBuffer.length ? flushSnapshots() : undefined);
 }
 function scheduleSnapshots() {
-  if (flushTimer) return;
+  if (flushTimer || sessionRevoked) return;
   flushTimer = window.setTimeout(() => {
     flushTimer = undefined;
     void flushSnapshots().catch(() => {
@@ -149,7 +191,7 @@ const Shell: React.FC<{ title: string; children: React.ReactNode; footer?: React
         🚧 DEVELOPMENT MODE - Shortened timers
       </div>
     )}
-    <div className={`${wide ? 'max-w-[1680px] px-6 sm:px-10 lg:px-12' : 'max-w-5xl px-4 sm:px-6'} mx-auto py-6`}>
+    <div className={`${wide ? 'max-w-[1440px] px-6 sm:px-12 lg:px-20' : 'max-w-5xl px-4 sm:px-6'} mx-auto py-6`}>
       <header className="mb-6">
         <h1 className="text-2xl font-bold">{title}</h1>
       </header>
@@ -348,9 +390,9 @@ const InstructionsView: React.FC<{ meta: SessionMeta; sessionId?: string | null;
 const BrainstormView: React.FC<{ onNext: () => void; meta: SessionMeta; value: string; setValue: (s: string)=>void; sessionId?: string | null }>=({ onNext, meta, value, setValue, sessionId }) => {
   const skip = usePageThrough();
   const draftKey = !meta.localPreview && sessionId ? `${sessionId}:brainstorm` : null;
-  const [brainstormDeadline] = useSessionDraft(draftKey && `${draftKey}:deadline`, () => Date.now() + (DEV_MODE ? 0 : 300000));
+  const [brainstormDeadline] = useSessionDraft(draftKey && `${draftKey}:deadline`, () => Date.now() + (DEV_MODE ? 0 : BRAINSTORM_SECONDS * 1000));
   useEffect(() => {writeDraft(draftKey && `${draftKey}:deadline`, brainstormDeadline);}, [draftKey, brainstormDeadline]);
-  const [timeRemaining, setTimeRemaining] = React.useState(() => Math.max(0, Math.ceil((brainstormDeadline - Date.now()) / 1000))); // 5 minutes in seconds
+  const [timeRemaining, setTimeRemaining] = React.useState(() => Math.max(0, Math.ceil((brainstormDeadline - Date.now()) / 1000))); // seconds left in the brainstorm
   const [showConfirmation, setShowConfirmation] = React.useState(false);
   const [showReminder, setShowReminder] = React.useState<false | '2min' | '30sec'>(false);
 
@@ -444,9 +486,18 @@ const BrainstormView: React.FC<{ onNext: () => void; meta: SessionMeta; value: s
         lastSavedRef.text = brainstormData;
       }
     }, SNAPSHOT_INTERVAL);
+    const capture = () => {
+      const brainstormData = JSON.stringify(brainstormRefs.current);
+      if (brainstormData !== lastSavedRef.text) {
+        saveSnapshot(sessionId, 'brainstorm', 'main', brainstormData);
+        lastSavedRef.text = brainstormData;
+      }
+    };
+    banCaptures.add(capture);
     
     // Save final snapshot on unmount
     return () => {
+      banCaptures.delete(capture);
       clearInterval(snapshotTimer);
       const brainstormData = JSON.stringify(brainstormRefs.current);
       
@@ -489,7 +540,7 @@ const BrainstormView: React.FC<{ onNext: () => void; meta: SessionMeta; value: s
 
   return (
     <Shell
-      title="Step 1 · Brainstorm"
+      title="Step 1 · Brainstorm · 6 minutes"
       onPreviewNext={() => {setValue(JSON.stringify({quick_ideas, main_char, setting, conflict, resolution, plot})); onNext();}}
       footer={
         <div className="flex flex-col items-center gap-4">
@@ -532,10 +583,10 @@ const BrainstormView: React.FC<{ onNext: () => void; meta: SessionMeta; value: s
             </div>
           ) : (
             <>
-              {(timeRemaining > 240 || totalWords < 20) && (
+              {(timeRemaining > BRAINSTORM_SECONDS - 60 || totalWords < 20) && (
                 <div className="text-sm text-gray-600 text-center">
-                  {timeRemaining > 240 && (
-                    <div>Please spend at least 60 seconds brainstorming ({300 - timeRemaining} / 60 seconds)</div>
+                  {timeRemaining > BRAINSTORM_SECONDS - 60 && (
+                    <div>Please spend at least 60 seconds brainstorming ({BRAINSTORM_SECONDS - timeRemaining} / 60 seconds)</div>
                   )}
                   {totalWords < 20 && (
                     <div>Please write at least 20 words in your outline ({totalWords} / 20 words)</div>
@@ -544,15 +595,15 @@ const BrainstormView: React.FC<{ onNext: () => void; meta: SessionMeta; value: s
               )}
             <button 
               onClick={handleNext} 
-                disabled={timeRemaining > 240 || totalWords < 20}
+                disabled={timeRemaining > BRAINSTORM_SECONDS - 60 || totalWords < 20}
                 className={`px-4 py-2 rounded-xl ${
-                  timeRemaining > 240 || totalWords < 20
+                  timeRemaining > BRAINSTORM_SECONDS - 60 || totalWords < 20
                     ? 'bg-gray-300 cursor-not-allowed text-gray-600'
                     : 'bg-black text-white'
                 }`}
                 title={
-                  timeRemaining > 240 
-                    ? `Please wait ${timeRemaining - 240} more seconds`
+                  timeRemaining > BRAINSTORM_SECONDS - 60 
+                    ? `Please wait ${timeRemaining - (BRAINSTORM_SECONDS - 60)} more seconds`
                     : totalWords < 20
                       ? `Need ${20 - totalWords} more words`
                       : ''
@@ -580,18 +631,7 @@ const BrainstormView: React.FC<{ onNext: () => void; meta: SessionMeta; value: s
         </div>
       </div>
       
-      {/* Story Guidelines Box */}
-      <div className="mb-6 p-4 bg-blue-50 border-2 border-blue-300 rounded-xl">
-        <h3 className="font-bold text-blue-900 mb-2 text-base">📖 Story Guidelines</h3>
-        <p className="text-sm text-blue-900 mb-2">
-          To help spark ideas and make your story easier to shape, we've added a few gentle guidelines to focus your creativity:
-        </p>
-        <ul className="list-disc pl-5 space-y-1 text-sm text-blue-800">
-          <li>Write the story from a <span className="font-bold">first-person</span> point of view.</li>
-          <li>The story should take place over <span className="font-bold">no more than one day</span>.</li>
-          <li>The story should center on a <span className="font-bold">decision or dilemma</span>.</li>
-        </ul>
-      </div>
+      <StorySuggestions />
 
       <p className="mb-4 text-sm text-gray-600">Outline your story plan below. Use as many of the boxes as you find necessary. Remember, your goal is to <span className="font-semibold">{meta.group.includes("DIV")?"win the short story competition with your originality":"get the highest grade possible"}</span>! Remember, the story should be <span className="font-semibold">250-350 words.</span></p>
 
@@ -754,7 +794,7 @@ const PromptView: React.FC<{ meta: SessionMeta; onNext: () => void }> = ({ meta,
         </table>
         <div className="my-10"></div>
         <p className="mb-2 text-gray-500 italic">
-          In the next step, you will be given at most 5 minutes to brainstorm and outline your story plan. Then, you will have 10 minutes for a rough draft and 10 minutes for a final draft. Your rough draft will carry into the final draft section. You do not need to use the entire allotted time. After multiple periods of inactivity, we will flag your submission for manual review.
+          In the next step, you will be given at most 6 minutes to brainstorm and outline your story plan. Then, you will have 12 minutes for a rough draft and 12 minutes for a final draft. Your rough draft will carry into the final draft section. You do not need to use the entire allotted time. After multiple periods of inactivity, we will flag your submission for manual review.
         </p>
       </>
     )
@@ -844,7 +884,7 @@ const PromptView: React.FC<{ meta: SessionMeta; onNext: () => void }> = ({ meta,
         </table>
         <div className="my-10"></div>
         <p className="mb-2 text-gray-500 italic">
-          In the next step, you will be given at most 5 minutes to brainstorm and outline your story plan. Then, you will have 10 minutes for a rough draft and 10 minutes for a final draft. Your rough draft will carry into the final draft section. You do not need to use the entire allotted time. After 30 seconds of inactivity, we will flag your submission for manual review.
+          In the next step, you will be given at most 6 minutes to brainstorm and outline your story plan. Then, you will have 12 minutes for a rough draft and 12 minutes for a final draft. Your rough draft will carry into the final draft section. You do not need to use the entire allotted time. After 30 seconds of inactivity, we will flag your submission for manual review.
         </p>
         
       </>
@@ -935,16 +975,32 @@ const PromptView: React.FC<{ meta: SessionMeta; onNext: () => void }> = ({ meta,
 
 // ---- Editor: AI Chat (placeholder) ----
 const AIChatPanel: React.FC<{ 
-  messages: {role:"user"|"assistant"; content:string; requestNumber?:number}[], 
-  onSend: (m:string)=>void,
+  messages: {role:"user"|"assistant"; content:string; requestNumber?:number; attachments?: string[]}[], 
+  onSend: (m:string, attachments: string[])=>void,
+  attachments: string[],
+  setAttachments: (a: string[] | ((a: string[]) => string[])) => void,
+  onAttachment: (action: 'add' | 'remove', text: string) => void,
   draft: string,
   setDraft: (s:string)=>void,
   isLoading?: boolean,
-  queryCount?: number,
-  maxQueries?: number;
-  onUseText: (text: string) => void;
-}>=({ messages, onSend, draft, setDraft, isLoading = false, queryCount = 0, maxQueries = 15, onUseText })=>{
+  blocked?: boolean,
+  notice?: string;
+  onCopyText: (text: string, requestNumber?: number) => void;
+}>=({ messages, onSend, attachments, setAttachments, onAttachment, draft, setDraft, isLoading = false, blocked = false, notice = '', onCopyText })=>{
   const chatContainerRef = useRef<HTMLDivElement>(null);
+  const [copied, setCopied] = useState<number | null>(null);
+  const copyText = async (text: string, index: number, requestNumber?: number) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = text; area.style.position = 'fixed'; area.style.opacity = '0';
+      document.body.appendChild(area); area.select(); document.execCommand('copy'); area.remove();
+    }
+    onCopyText(text, requestNumber);
+    setCopied(index);
+    window.setTimeout(() => setCopied(current => current === index ? null : current), 2000);
+  };
   const promptRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -978,13 +1034,14 @@ const AIChatPanel: React.FC<{
   }, [messages, isLoading]);
   
   const handleSendClick = () => {
-    if (draft.trim() && !isLoading && queryCount < maxQueries) {
-      onSend(draft.trim());
+    if ((draft.trim() || attachments.length) && !isLoading && !blocked) {
+      onSend(draft.trim(), attachments);
       setDraft("");
+      setAttachments([]);
     }
   };
 
-  const isLimitReached = queryCount >= maxQueries;
+  const isLimitReached = blocked;
   
   return (
     <div className="h-full min-h-0 flex flex-col">
@@ -1001,41 +1058,38 @@ const AIChatPanel: React.FC<{
         {messages.map((m, i)=> (
           <div key={i} className={"p-3 text-sm leading-relaxed break-words " + (m.role==="assistant"?"mr-3 rounded-2xl border border-blue-100 bg-blue-50":"ml-6 rounded-2xl bg-gray-100")}>
             <div className="text-xs uppercase tracking-wide opacity-60">{m.role}</div>
-            <div className="whitespace-pre-wrap">{m.content}</div>
-            {m.role === 'assistant' && <button data-request-number={m.requestNumber} className="mt-3 text-sm border border-blue-200 rounded-lg px-3 py-1" onClick={() => onUseText(m.content)}>Add to draft</button>}
+            {m.attachments?.length ? <div className="mt-1 mb-1 flex flex-col gap-1.5">{m.attachments.map((a, j) => <PastedChip key={j} text={a} />)}</div> : null}
+            {(m.attachments?.length ? stripAttachments(m.content, m.attachments) : m.content) && <div className="whitespace-pre-wrap">{m.attachments?.length ? stripAttachments(m.content, m.attachments) : m.content}</div>}
+            {m.role === 'assistant' && !(isLoading && i === messages.length - 1) && <button data-request-number={m.requestNumber} className="mt-3 text-sm border border-blue-200 rounded-lg px-3 py-1" onClick={() => void copyText(m.content, i, m.requestNumber)}>{copied === i ? 'Copied!' : 'Copy text'}</button>}
           </div>
         ))}
-        {isLoading && (
+        {isLoading && messages[messages.length - 1]?.role !== 'assistant' && (
           <div role="status" aria-live="polite" className="flex items-center gap-2.5 px-3 py-3 text-sm text-gray-500">
             <span aria-hidden="true" className="thinking-dot h-2 w-2 shrink-0 rounded-full bg-gray-700" />
             <span className="thinking-label">Thinking…</span>
           </div>
         )}
-        {isLimitReached && (
-          <div className="p-3 rounded-lg bg-red-50 border border-red-200">
-            <div className="text-sm font-semibold text-red-800 mb-1">Query Limit Reached</div>
-            <div className="text-sm text-red-700">
-              You've used all {maxQueries} queries to the AI writing assistant for this session. You can continue writing and editing your story in the main editor.
-            </div>
-          </div>
-        )}
+        {notice && <div role="status" className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900">{notice}</div>}
       </div>
       
       <div className="relative mt-3 shrink-0 rounded-3xl border border-gray-300 bg-gray-50 p-3 shadow-sm focus-within:border-gray-500 focus-within:ring-1 focus-within:ring-gray-300">
+        {attachments.length > 0 && <div className="mb-2 flex max-h-32 flex-col gap-1.5 overflow-y-auto pr-12">{attachments.map((a, j) => <PastedChip key={j} text={a} onRemove={isLoading ? undefined : () => {setAttachments(list => list.filter((_, k) => k !== j)); onAttachment('remove', a);}} />)}</div>}
         <textarea
+          onPaste={(e) => {
+            const pasted = e.clipboardData.getData('text/plain');
+            if (pasted.length >= PASTE_CHIP_CHARS) {
+              e.preventDefault();
+              setAttachments(list => [...list, pasted]);
+              onAttachment('add', pasted);
+            }
+          }}
           ref={promptRef}
           className="block w-full resize-none overflow-y-auto bg-transparent pl-1 pr-12 py-2 text-sm leading-6 outline-none min-h-10 max-h-[min(240px,35vh)]"
           id="ai-prompt"
           aria-label="Message the AI writing assistant"
-          placeholder={isLimitReached ? "Query limit reached" : "Message the AI writing assistant…"}
+          placeholder={isLimitReached ? "AI allowance used" : "Message the AI writing assistant…"}
           value={draft}
           onChange={(e)=>setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-              e.preventDefault();
-              if (!e.repeat) handleSendClick();
-            }
-          }}
           rows={1}
           disabled={isLoading || isLimitReached}
         />
@@ -1043,15 +1097,15 @@ const AIChatPanel: React.FC<{
           <button
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black text-white disabled:bg-gray-200 disabled:text-gray-400"
             onClick={handleSendClick}
-            disabled={!draft.trim() || isLoading || isLimitReached}
+            disabled={(!draft.trim() && !attachments.length) || isLoading || isLimitReached}
             aria-label={isLoading ? 'Sending message' : 'Send'}
-            title={isLimitReached ? `Query limit reached (${maxQueries}/${maxQueries})` : 'Send message'}
+            title={isLimitReached ? 'AI allowance used' : 'Send message'}
           >
             {isLoading ? <span className="animate-pulse">…</span> : <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5M5 12l7-7 7 7" /></svg>}
           </button>
         </div>
       </div>
-      <p className="mt-2 text-xs text-gray-500">Press Enter to send. Press Shift+Enter for a new line.</p>
+      <p className="mt-2 text-xs text-gray-500">Click the send button (↑) to send. Press Enter for a new line.</p>
 
       {/* AI Prompting Tips - Collapsible */}
       <details className="mt-3 shrink-0 max-h-32 overflow-y-auto p-3 bg-gray-50 rounded-lg text-xs text-gray-700">
@@ -1064,7 +1118,7 @@ const AIChatPanel: React.FC<{
               <div>- Main character: [your main character]</div>
               <div>- Conflict: [your conflict]</div>
             </div>
-            <div className="mt-1">Make sure to write in first person and unfold the story over a single day."</div>
+            <div className="mt-1">Make sure the story unfolds over a single day."</div>
           </li>
           <li className="ml-4">"Rewrite this paragraph in a more [dramatic/humorous/suspenseful] tone: [paragraph]"</li>
         </ul>
@@ -1073,7 +1127,7 @@ const AIChatPanel: React.FC<{
   );
 };
 
-type ChatMessage = {role: "user" | "assistant"; content: string; requestNumber?:number};
+type ChatMessage = {role: "user" | "assistant"; content: string; requestNumber?:number; attachments?: string[]};
 export interface WritingRecord {
   roughDraft: string;
   roughCompletedAt: string;
@@ -1152,7 +1206,7 @@ const EditorView: React.FC<{
   const [phaseError, setPhaseError] = useState('');
   const [blankRoughError,setBlankRoughError]=useState(false);
   useEffect(() => {
-    if (!preview) void studyApi({action: 'phase', sessionId, phase}).then(result => setDeadline(Date.parse(result.startedAt) + 600000)).catch(error => setPhaseError(error.message));
+    if (!preview) void studyApi({action: 'phase', sessionId, phase}).then(result => setDeadline(Date.parse(result.startedAt) + PHASE_SECONDS * 1000)).catch(error => setPhaseError(error.message));
   }, [preview, sessionId, phase]);
   const draftKey = !preview && sessionId ? `${sessionId}:editor:${phase}` : null;
   const [text, setText] = useSessionDraft(draftKey && `${draftKey}:text`, initialText);
@@ -1161,10 +1215,12 @@ const EditorView: React.FC<{
   useEffect(() => () => requestController.current?.abort(), []);
   const [aiMessages, setAiMessages] = useSessionDraft<ChatMessage[]>(draftKey && `${draftKey}:messages`, initialMessages);
   const [chatDraft, setChatDraft] = useSessionDraft(draftKey && `${draftKey}:prompt`, ""); // Lift chat input state
+  const [chatAttachments, setChatAttachments] = useSessionDraft<string[]>(draftKey && `${draftKey}:attachments`, []); // Large pastes shown as chips
   useWritingLog(sessionId,phase,!preview,text,chatDraft);
   const [isAILoading, setIsAILoading] = useState(false); // Track if AI is responding
-  const [aiQueryCount, setAiQueryCount] = useSessionDraft(draftKey && `${draftKey}:count`, previousQueries); // Track number of AI queries sent
-  const MAX_AI_QUERIES = 15; // Maximum number of AI queries allowed per session
+  const [, setAiQueryCount] = useSessionDraft(draftKey && `${draftKey}:count`, previousQueries); // Track number of AI queries sent
+  const [aiBlocked, setAIBlocked] = useSessionDraft(draftKey && `${draftKey}:aiBlocked`, false); // Participant's AI token allowance is used up
+  const [aiNotice, setAINotice] = useState('');
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const TOTAL_TIME = DEV_MODE ? 30 : PHASE_SECONDS;
   const MIN_TIME_REQUIRED = DEV_MODE ? 15 : 5 * 60;
@@ -1177,7 +1233,7 @@ const EditorView: React.FC<{
   const [showEditorEnabledMessage, setShowEditorEnabledMessage] = useState(false); // Show the enabled message
   const [showBrainstormOutline, setShowBrainstormOutline] = useState(true); // Control brainstorm visibility
   const [showTimeExpiredWarning, setShowTimeExpiredWarning] = useState(false); // Show warning when time is up but word count invalid
-  const [showWordCountWarning, setShowWordCountWarning] = useState<false | '10min' | '5min' | '2min'>(false); // Word count warnings at intervals
+  const [showWordCountWarning, setShowWordCountWarning] = useState<false | '5min' | '2min'>(false); // Word count warnings at intervals
   const timeoutHandledRef = useRef(false); // Track if we've already handled timer expiration
   const [graceTimeRemaining, setGraceTimeRemaining] = useState<number | null>(null); // Grace period timer (5 minutes)
   const graceTimeoutHandledRef = useRef(false); // Track if we've handled grace period expiration
@@ -1209,7 +1265,7 @@ const EditorView: React.FC<{
       setTimeout(() => setShowReminder(false), 10000);
     }
     if (phase === 'final' && (wordCount < 250 || wordCount > 350)) {
-      const warning = timeRemaining === 600 ? '10min' : timeRemaining === 300 ? '5min' : timeRemaining === 120 ? '2min' : false;
+      const warning = timeRemaining === 300 ? '5min' : timeRemaining === 120 ? '2min' : false;
       if (warning) {
         setShowWordCountWarning(warning);
         setTimeout(() => setShowWordCountWarning(false), 30000);
@@ -1297,9 +1353,21 @@ const EditorView: React.FC<{
         lastSavedRef.chatText = currentChatText;
       }
     }, SNAPSHOT_INTERVAL);
+    const capture = () => {
+      if (textRef.current !== lastSavedRef.mainText) {
+        saveSnapshot(sessionId, 'writing', 'main', textRef.current, phase);
+        lastSavedRef.mainText = textRef.current;
+      }
+      if (isAI && chatDraftRef.current !== lastSavedRef.chatText) {
+        saveSnapshot(sessionId, 'writing', 'chat', chatDraftRef.current, phase);
+        lastSavedRef.chatText = chatDraftRef.current;
+      }
+    };
+    banCaptures.add(capture);
     
     // Save final snapshots on unmount
     return () => {
+      banCaptures.delete(capture);
       clearInterval(snapshotTimer);
       const currentMainText = textRef.current;
       const currentChatText = chatDraftRef.current;
@@ -1313,12 +1381,11 @@ const EditorView: React.FC<{
     };
   }, [sessionId, isAI]); // Only depend on sessionId and isAI
 
-  const sendToAI = async (message: string) => {
+  const sendToAI = async (typed: string, attachments: string[] = []) => {
+    const message = joinMessage(typed, attachments);
     // Check if query limit has been reached
-    if (!isAI || isAILoading || (!skip && Date.now() >= deadline) || aiQueryCount >= MAX_AI_QUERIES) {
-      console.warn('⚠️ AI query limit reached');
-      return; // Don't send if limit reached
-    }
+    if (!isAI || isAILoading || (!skip && Date.now() >= deadline) || aiBlocked) return;
+    setAINotice('');
     
     // Increment query count
     setAiQueryCount(prev => prev + 1);
@@ -1339,7 +1406,7 @@ const EditorView: React.FC<{
     }
     
     // Add user message to chat
-    setAiMessages((msgs)=>[...msgs, { role:"user", content: message }]);
+    setAiMessages((msgs)=>[...msgs, { role:"user", content: message, ...(attachments.length ? {attachments} : {}) }]);
     
     // Set loading state
     setIsAILoading(true);
@@ -1350,15 +1417,27 @@ const EditorView: React.FC<{
       return;
     }
     // Call OpenAI API
-    if (!preview) logInteraction(sessionId,phase,'chat_submit','chat',{message});
+    if (!preview) logInteraction(sessionId,phase,'chat_submit','chat',{message,typed,attachmentCount:attachments.length});
     try {
       requestController.current = new AbortController();
       await studyApi({action: 'phase', sessionId, phase}, requestController.current.signal);
-      const data = await studyApi({action: 'chat', sessionId, phase, message}, requestController.current.signal);
+      const sentAt = performance.now();
+      let streamed = '', firstTokenMs: number | null = null;
+      const data = await studyChatStream({action: 'chat', sessionId, phase, message}, delta => {
+        if (firstTokenMs === null) firstTokenMs = Math.round(performance.now() - sentAt);
+        const first = streamed === '';
+        streamed += delta;
+        const content = streamed;
+        setAiMessages(msgs => first ? [...msgs, {role: 'assistant', content}] : [...msgs.slice(0, -1), {...msgs[msgs.length - 1], content}]);
+      }, requestController.current.signal);
+      setAIBlocked(!!data.blocked);
+      setAINotice(data.error || '');
+      if (!data.content) return;
       const assistantMessage = data.content;
-      requestAnimationFrame(()=>logInteraction(sessionId,phase,'chat_response_displayed','chat',{requestNumber:data.requestNumber,content:assistantMessage}));
+      const totalMs = Math.round(performance.now() - sentAt);
+      requestAnimationFrame(()=>logInteraction(sessionId,phase,'chat_response_displayed','chat',{requestNumber:data.requestNumber,content:assistantMessage,streamed:true,firstTokenMs,totalMs}));
       
-      setAiMessages((msgs)=>[...msgs, { role:"assistant", content: assistantMessage, requestNumber:data.requestNumber }]);
+      setAiMessages(msgs => streamed ? [...msgs.slice(0, -1), { role:"assistant", content: assistantMessage, requestNumber:data.requestNumber }] : [...msgs, { role:"assistant", content: assistantMessage, requestNumber:data.requestNumber }]);
       
     } catch (error) {
       logInteraction(sessionId,phase,'chat_error','chat',{message:error instanceof Error?error.message:'Unknown error'});
@@ -1388,7 +1467,7 @@ const EditorView: React.FC<{
           <div className="text-xs text-gray-500">{phase === "rough" ? "Final draft target: 250–350 words" : "Required length: 250–350 words"}</div>
         </div>
       </div>
-      {isAI && !hasUsedAI && previousQueries === 0 && !DEV_MODE && !(phase === 'rough' && timeRemaining === 0) && (
+      {isAI && !aiBlocked && !hasUsedAI && previousQueries === 0 && !DEV_MODE && !(phase === 'rough' && timeRemaining === 0) && (
         <div className="mb-3 p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm">
           <p className="text-blue-900 font-semibold mb-1">📝 Please start with the AI writing assistant</p>
           <p className="text-blue-800">Use the AI writing assistant panel on the right to generate a first draft or story components before editing here.</p>
@@ -1404,7 +1483,7 @@ const EditorView: React.FC<{
           </p>
         </div>
       )}
-      {isAI && timeRemaining > 0 && <button className="self-start border rounded-lg px-3 py-1 mb-2 text-sm disabled:opacity-40" disabled={!text || isAILoading} onClick={() => {setChatDraft(current => [current.trimEnd(), text.trim()].filter(Boolean).join('\n')); document.getElementById('ai-prompt')?.focus();}}>Add draft to prompt</button>}
+      {isAI && <p className="text-sm text-gray-600 mb-2">The AI writing assistant cannot see this editor. To share your draft, copy it and paste it into the chatbox.</p>}
       <textarea
         data-trace="draft"
         ref={editorRef}
@@ -1412,10 +1491,10 @@ const EditorView: React.FC<{
         onChange={(e) => setText(e.target.value)}
         rows={18}
         className="w-full flex-1 min-h-0 resize-none overflow-y-auto border rounded-xl p-3 focus:outline-none focus:ring"
-        placeholder={isAI && !hasUsedAI && previousQueries === 0 && !DEV_MODE && !(phase === 'rough' && timeRemaining === 0) ? "Please use the AI writing assistant first..." : "Write here... (250-350 words)"}
+        placeholder={isAI && !aiBlocked && !hasUsedAI && previousQueries === 0 && !DEV_MODE && !(phase === 'rough' && timeRemaining === 0) ? "Please use the AI writing assistant first..." : "Write here... (250-350 words)"}
         spellCheck="true"
-        disabled={isAI && !hasUsedAI && previousQueries === 0 && !DEV_MODE && !(phase === 'rough' && timeRemaining === 0)}
-        style={isAI && !hasUsedAI && previousQueries === 0 && !DEV_MODE && !(phase === 'rough' && timeRemaining === 0) ? { backgroundColor: '#f9fafb', cursor: 'not-allowed' } : {}}
+        disabled={isAI && !aiBlocked && !hasUsedAI && previousQueries === 0 && !DEV_MODE && !(phase === 'rough' && timeRemaining === 0)}
+        style={isAI && !aiBlocked && !hasUsedAI && previousQueries === 0 && !DEV_MODE && !(phase === 'rough' && timeRemaining === 0) ? { backgroundColor: '#f9fafb', cursor: 'not-allowed' } : {}}
       />
       <div className="mt-3 flex justify-end items-center text-xs text-gray-500">
         <div>Use Ctrl+C / Ctrl+V (Cmd+C / Cmd+V on Mac) to copy and paste.</div>
@@ -1427,12 +1506,12 @@ const EditorView: React.FC<{
     <Shell
       onPreviewNext={() => {if(!text.trim()){setBlankRoughError(true);editorRef.current?.focus();return;}onNext(text, aiMessages);}}
       wide
-      title={phase === "rough" ? "Part 1 of 2 · Rough draft" : "Part 2 of 2 · Final draft"}
+      title={`${phase === "rough" ? "Part 1 of 2 · Rough draft" : "Part 2 of 2 · Final draft"} · ${PHASE_SECONDS / 60} minutes`}
       footer={
         <div className="flex flex-col items-center gap-4">
           {phase === 'rough' ? (
             <div className="text-sm text-gray-600 text-center">
-              <p>{timeRemaining === 0 ? 'Please write your story before this section ends.' : 'You may continue after 5 minutes, or use the full 10 minutes to develop your rough draft.'}</p>
+              <p>{timeRemaining === 0 ? 'Please write your story before this section ends.' : 'You may continue after 5 minutes, or use the full 12 minutes to develop your rough draft.'}</p>
               <button disabled={!text.trim() || (!skip && TOTAL_TIME - timeRemaining < MIN_TIME_REQUIRED)} className="mt-3 rounded-lg bg-black px-4 py-2 text-white disabled:bg-gray-300" onClick={()=>onNext(text,aiMessages)}>Continue to final draft</button>
             </div>
           ) : showConfirmation ? (
@@ -1506,9 +1585,9 @@ const EditorView: React.FC<{
       }
     >
       <div className="mb-6 rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-indigo-950">
-        <p className="font-semibold">{phase === 'rough' ? 'Part 1 of 2 · Rough draft' : 'Part 2 of 2 · Final draft'} · 10 minutes</p>
-        <p>{phase === 'rough' ? 'Write a rough draft of your story. Focus on developing and expressing your ideas, including the characters, plot, setting, conflict and resolution. Prioritize getting your ideas onto the page rather than perfecting the wording. By the end of this phase, you should have a complete rough draft.' : 'Revise your rough draft into a final version of the story. Reread what you have written and consider how effectively it communicates your intended ideas. Polish and refine wording and details in the story. By the end of this, you should have a complete final draft.'}</p>
-        {phase === 'rough' && <p className="mt-3"><strong>You will then have an additional 10 minutes to polish and refine your rough draft into a final draft.</strong> Your rough draft will carry into the final draft section.</p>}
+        <p className="font-semibold">{phase === 'rough' ? 'Part 1 of 2 · Rough draft' : 'Part 2 of 2 · Final draft'} · 12 minutes</p>
+        <p>{phase === 'rough' ? 'Write a rough draft of your story. Your rough draft will not be evaluated, so focus on developing your ideas and getting them onto the page rather than perfecting the wording. Try to have a complete rough draft by the end of this phase.' : 'Revise your rough draft into a final version of the story. Reread what you have written and consider how effectively it communicates your intended ideas. Polish and refine wording and details in the story. By the end of this, you should have a complete final draft.'}</p>
+        {phase === 'rough' && <p className="mt-3">When you're ready to refine your story, click <strong>Continue to final draft</strong>. Your rough draft will carry over. <strong>You will then have another 12 minutes (Part 2 of 2) to revise and polish it into your final draft.</strong></p>}
         {isAI && (phase === 'rough' || access === 'final') && <p className="mt-4">You have access to an AI writing assistant to help you with the writing process.</p>}
       </div>
       {!text.trim() && (blankRoughError || (!skip && timeRemaining <= 120)) && <div role="alert" className="mb-4 rounded-xl border border-red-300 bg-red-50 p-4 text-red-900">
@@ -1572,7 +1651,6 @@ const EditorView: React.FC<{
             <div className="text-lg font-bold mb-2 flex items-center gap-2">
               <span className="text-xl">⚠️</span>
               <span>
-                {showWordCountWarning === '10min' && '10 min left!'}
                 {showWordCountWarning === '5min' && '5 min left!'}
                 {showWordCountWarning === '2min' && '2 min left!'}
               </span>
@@ -1610,21 +1688,10 @@ const EditorView: React.FC<{
           </div>
         )}
       </div>
-      {/* Story Guidelines (when grace period not active) */}
+      {/* Story Suggestions (when grace period not active) */}
       {!showTimeExpiredWarning && (
         <>
-          {/* Story Guidelines Box */}
-          <div className="mb-6 p-4 bg-blue-50 border-2 border-blue-300 rounded-xl">
-            <h3 className="font-bold text-blue-900 mb-2 text-base">📖 Story Guidelines</h3>
-            <p className="text-sm text-blue-900 mb-2">
-              To help spark ideas and make your story easier to shape, we've added a few gentle guidelines to focus your creativity:
-            </p>
-            <ul className="list-disc pl-5 space-y-1 text-sm text-blue-800">
-              <li>Write the story from a <span className="font-bold">first-person</span> point of view.</li>
-              <li>The story should take place over <span className="font-bold">no more than one day</span>.</li>
-              <li>The story should center on a <span className="font-bold">decision or dilemma</span>.</li>
-            </ul>
-          </div>
+          <StorySuggestions />
 
           {meta.group === "AI-CONV" && (
             <>
@@ -1655,14 +1722,17 @@ const EditorView: React.FC<{
           <div className="h-[clamp(560px,75vh,720px)] min-w-0 border rounded-2xl p-4">{EditorBox}</div>
           <div className="h-[clamp(560px,75vh,720px)] min-w-0 border rounded-2xl p-4">
             <AIChatPanel 
-              onUseText={value => setText(current => [current.trimEnd(), value.trim()].filter(Boolean).join('\n'))}
+              onCopyText={(value, requestNumber) => logInteraction(sessionId, phase, 'chat_response_copied', 'chat', {requestNumber, length: value.length})}
               messages={aiMessages} 
               onSend={sendToAI} 
+              attachments={chatAttachments}
+              setAttachments={setChatAttachments}
+              onAttachment={(action, value) => logInteraction(sessionId, phase, 'chat_attachment', 'chat', {action, length: value.length, text: value})}
               draft={chatDraft} 
               setDraft={setChatDraft} 
               isLoading={isAILoading}
-              queryCount={aiQueryCount}
-              maxQueries={MAX_AI_QUERIES}
+              blocked={aiBlocked}
+              notice={aiNotice}
             />
           </div>
         </div>
@@ -1680,8 +1750,8 @@ const EditorView: React.FC<{
             {showBrainstormOutline ? '▼ Hide' : '▶ Show'}
           </button>
         </div>
-        <p className="text-sm text-gray-600 mb-2">The AI writing assistant cannot see your outline. Copy and paste it into the chat prompt, or select “Add outline to prompt” to share it.</p>
-        {isAI && timeRemaining > 0 && <button className="border rounded-lg px-3 py-1 mb-3 text-sm" disabled={isAILoading} onClick={() => {setChatDraft(current => [current.trimEnd(), outlineText(brainstorm).trim()].filter(Boolean).join('\n')); document.getElementById('ai-prompt')?.focus();}}>Add outline to prompt</button>}
+        <p className="text-sm text-gray-600 mb-2">The AI writing assistant cannot see your outline. Copy and paste it into the chatbox, or select “Add outline to chatbox” to share it.</p>
+        {isAI && timeRemaining > 0 && <button className="border rounded-lg px-3 py-1 mb-3 text-sm" disabled={isAILoading} onClick={() => {setChatDraft(current => [current.trimEnd(), outlineText(brainstorm).trim()].filter(Boolean).join('\n')); document.getElementById('ai-prompt')?.focus();}}>Add outline to chatbox</button>}
         {showBrainstormOutline && (() => {
           try {
             const brainstormData = JSON.parse(brainstorm || '{}');
@@ -1792,6 +1862,8 @@ const StudyApp: React.FC<{preview?: boolean; access?: AIAccess; startAt?: 1 | 4}
   const [attentionMeta, setAttentionMeta] = useState<any>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [totalViolations, setTotalViolations] = useState(0); // Track fullscreen violations
+
+  useEffect(() => {activeSessionId = localPreview ? null : sessionId;}, [sessionId, localPreview]);
 
   useEffect(() => {
     if (loaded && sessionId && !localPreview) writeDraft(`${sessionId}:root`, {step, brainstorm, finalText, aiTranscript, attentionMeta, totalViolations, completionCode});

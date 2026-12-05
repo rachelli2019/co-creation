@@ -8,7 +8,7 @@ export function startStudy(invite?: string, restartPreview = false) {
   const fragment=new URLSearchParams(window.location.hash.slice(1));
   startPromise=studyApi({action:'start',restartPreview,pilot:params.get('pilot'),condition:params.get('condition'),noun:params.get('noun'),invite:invite ?? fragment.get('invite') ?? params.get('invite') ?? '',
    prolificId:params.get('PROLIFIC_PID') || params.get('prolific_id') || params.get('pid'),
-   studyId:params.get('STUDY_ID'),prolificSessionId:params.get('SESSION_ID')}).then(result=>{
+   prolificSessionId:params.get('SESSION_ID')}).then(result=>{
     params.delete('invite');fragment.delete('invite');
     window.history.replaceState(null,'',window.location.pathname+(params.size?'?'+params:'')+(fragment.size?'#'+fragment:''));
     return result;
@@ -21,7 +21,7 @@ export default function StudyAccess({children,walkthrough}:{children:ReactNode;w
  const [dataKind,setDataKind]=useState('');
  const [testSession,setTestSession]=useState(false);
  const [ready,setReady]=useState(false),[error,setError]=useState(''),[code,setCode]=useState(''),[busy,setBusy]=useState(true);
- const prolific=new URLSearchParams(window.location.search).has('SESSION_ID');
+ const prolific=new URLSearchParams(window.location.search).has('PROLIFIC_PID');
  useEffect(()=>{startStudy().then(result=>{setDataKind(result.dataKind || '');setTestSession(result.testSession);setIsWalkthrough(result.walkthrough === true);setReady(true);}).catch(e=>setError(e.message)).finally(()=>setBusy(false));},[]);
  async function restart(condition?: string) {
   setBusy(true);setError('');

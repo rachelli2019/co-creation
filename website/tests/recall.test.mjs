@@ -3,19 +3,29 @@ import assert from 'node:assert/strict';
 import { generateQuestions, recallRequest, scoreQuestions, validateQuestions } from '../server/recall.mjs';
 import { RECALL_CATEGORIES } from '../server/recall-prompt.mjs';
 const questions = RECALL_CATEGORIES.map((category, i) => ({category, question: `Question ${i + 1}?`, choices: ['One', 'Two', 'Three', 'Four'], correctIndex: i % 4, evidence: 'A quote from the story.'}));
-test('one model call produces all five questions using the configurable prompt and final story', async () => {
+test('one model call produces all five questions from the fixed prompt, final story and brainstorm', async () => {
   let calls = 0;
-  const result = await generateQuestions('My final story contains $& and [STORY].', {OPENAI_API_KEY: 'test-secret', RECALL_PROMPT: 'New instruction: [STORY]'}, async (url, options) => {
+  const brainstorm = JSON.stringify({main_char: 'A lighthouse keeper', setting: 'A storm [STORY] night', plot: ''});
+  const result = await generateQuestions('My final story contains $& and [BRAINSTORM].', {OPENAI_API_KEY: 'test-secret', RECALL_PROMPT: 'Ignored: [STORY]'}, async (url, options) => {
     calls++;
     assert.equal(url, 'https://api.openai.com/v1/chat/completions');
     assert.equal(options.headers.Authorization, 'Bearer test-secret');
     const body = JSON.parse(options.body);
+    assert.equal(body.model, 'gpt-6.2-sol');
     assert.equal(body.messages.length, 2);
-    assert.ok(body.messages[1].content.includes('My final story contains $& and [STORY].'));
+    assert.match(body.messages[0].content, /last three should be very difficult/);
+    assert.match(body.messages[0].content, /Categories: Central character, Supporting characters, Setting, Plot trajectory, Obstacle or source of tension$/);
+    const user = body.messages[1].content;
+    assert.match(user, /^For the following short story, come up with 2 multiple choice questions and 3 very difficult/);
+    assert.ok(user.includes('Brainstorm:\n<brainstorm>\nMain character: A lighthouse keeper\nSetting: A storm [STORY] night\n</brainstorm>'));
+    assert.ok(user.includes('Story:\n<story>\nMy final story contains $& and [BRAINSTORM].\n</story>'));
     assert.equal(body.response_format.json_schema.strict, true);
     return {ok: true, json: async () => ({choices: [{finish_reason: 'stop', message: {content: JSON.stringify({questions})}}]})};
-  });
-  assert.equal(calls, 1); assert.equal(result.questions.length, 5); assert.equal(result.prompt, 'New instruction: [STORY]');
+  }, brainstorm);
+  assert.equal(calls, 1); assert.equal(result.questions.length, 5); assert.equal(result.promptVersion, '2');
+  assert.deepEqual(result.questions.map(q => q.difficulty), ['easy', 'easy', 'difficult', 'difficult', 'difficult']);
+  assert.deepEqual(scoreQuestions(result.questions, [0, 0, 2, 3, 4]).byDifficulty, {easy: {score: 1, total: 2}, difficult: {score: 2, total: 3}});
+  assert.equal(scoreQuestions(questions, [0, 1, 2, 3, 0]).byDifficulty, undefined);
 });
 test('rejects malformed question sets and refusal instead of silently using them', async () => {
   assert.throws(() => validateQuestions({questions: questions.slice(1)}));
@@ -108,7 +118,7 @@ test('final story is saved before generation, and survey can save while generati
  const modelStarted=new Promise(resolve=>{started=resolve;});
  t.mock.method(globalThis,'fetch',async(url,options)=>{
   if(url.includes('/sessions?'))return Response.json([{id:sessionId}]);
-  if(url.includes('/study_records?')){survey=JSON.parse(options.body);return Response.json([survey]);}
+  if(url.includes('/study_records?')){if(!options.body)return Response.json([{payload:{brainstorm:'{"plot":"Saved outline"}'}}]);survey=JSON.parse(options.body);return Response.json([survey]);}
   if(options.method==='POST'){
    if(record)return new Response(null,{status:409});
    record=JSON.parse(options.body);return Response.json([record],{status:201});
@@ -117,8 +127,8 @@ test('final story is saved before generation, and survey can save while generati
   return Response.json([record]);
  });
  let calls=0;
- const settings={env:{SUPABASE_URL:'https://example.invalid',SUPABASE_SERVICE_ROLE_KEY:'test'},generate:async(story)=>{
-  calls++;assert.equal(record.status,'pending');assert.equal(record.story,story);started();await pending;
+ const settings={env:{SUPABASE_URL:'https://example.invalid',SUPABASE_SERVICE_ROLE_KEY:'test'},generate:async(story,env,fetchImpl,brainstorm)=>{
+  calls++;assert.equal(record.status,'pending');assert.equal(record.story,story);assert.equal(brainstorm,'{"plot":"Saved outline"}');started();await pending;
   return {questions,model:'test-model',prompt:'Test',promptVersion:'1'};
  }};
  const body={action:'generate',sessionId,story:'The immutable final story.'};

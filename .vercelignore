@@ -1,0 +1,10 @@
+# Never upload local-only folders (participant names, invitation tokens, backups, snapshot copies) or secrets.
+*.local
+**/*.local
+.env
+.env.*
+**/.env*
+node_modules
+**/node_modules
+dist
+.git

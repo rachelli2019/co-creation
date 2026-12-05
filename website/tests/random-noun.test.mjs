@@ -40,14 +40,35 @@ test('final chat uses persisted noun prompt and earlier requests to remove it, w
  t.mock.method(globalThis,'fetch',async(url,options)=>{
   if(url.includes('/sessions?'))return Response.json([session]);
   if(url==='https://api.openai.com/v1/chat/completions'){
-   modelRequest=JSON.parse(options.body);return Response.json({model:'gpt-6-luna',choices:[{message:{content:'Revised story without that metaphor.'}}]});
+   modelRequest=JSON.parse(options.body);return Response.json({model:'gpt-6.2-sol',choices:[{message:{content:'Revised story without that metaphor.'}}]});
   }
   if(options.method==='POST'||options.method==='PATCH')return Response.json([]);
-  return Response.json([{request_number:1,phase:'rough',prompt:'Remove the leek and do not use it again.',response:'I will remove it.'}]);
+  return Response.json([{session_id:id,request_number:1,phase:'rough',prompt:'Remove the leek and do not use it again.',response:'I will remove it.'}]);
  });
  const result=await studyRequest({action:'chat',phase:'final',message:'Polish the ending.'},{env,cookie:`study_session=${issueSession(id,env)}`});
  assert.equal(result.status,200);assert.equal(modelRequest.messages[0].content,storedPrompt);
  assert.equal(modelRequest.messages[1].content,'Remove the leek and do not use it again.');
  assert.equal(modelRequest.messages.at(-1).content,'Polish the ending.');
- assert.equal(modelRequest.model,'gpt-6-luna');assert.equal(session.assigned_noun,'leek');
+ assert.equal(modelRequest.model,'gpt-6.2-sol');assert.equal(modelRequest.reasoning_effort,'low');assert.equal(session.assigned_noun,'leek');
+});
+test('streamed chat forwards deltas in order and saves the full reply',async t=>{
+ const session={id,condition:'final',ai_access:'both',final_started_at:new Date().toISOString(),expires_at:new Date(Date.now()+7200000).toISOString()};
+ let modelRequest,saved;
+ t.mock.method(globalThis,'fetch',async(url,options={})=>{
+  if(url.includes('/sessions?'))return Response.json([session]);
+  if(url==='https://api.openai.com/v1/chat/completions'){
+   modelRequest=JSON.parse(options.body);
+   const sse=['{"model":"gpt-6.2-sol","choices":[{"delta":{"role":"assistant"}}]}','{"choices":[{"delta":{"content":"Once "}}]}','{"choices":[{"delta":{"content":"upon a time."}}]}','[DONE]'].map(x=>`data: ${x}\n\n`).join('');
+   // Split mid-line to exercise buffering across chunks.
+   return new Response(new ReadableStream({start(c){const b=new TextEncoder().encode(sse);c.enqueue(b.slice(0,50));c.enqueue(b.slice(50));c.close();}}),{headers:{'Content-Type':'text/event-stream'}});
+  }
+  if(options.method==='PATCH'){saved=JSON.parse(options.body);return Response.json([]);}
+  if(options.method==='POST')return Response.json([]);
+  return Response.json([]);
+ });
+ const deltas=[];
+ const result=await studyRequest({action:'chat',phase:'final',message:'Start a story.'},{env,cookie:`study_session=${issueSession(id,env)}`,onDelta:d=>deltas.push(d)});
+ assert.equal(result.status,200);assert.equal(modelRequest.stream,true);
+ assert.deepEqual(deltas,['Once ','upon a time.']);
+ assert.equal(result.data.content,'Once upon a time.');assert.equal(saved.response,'Once upon a time.');
 });
