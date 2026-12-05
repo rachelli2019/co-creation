@@ -66,3 +66,22 @@ test('Prolific access: PID + SESSION_ID required, lost cookies resume the same s
  assert.equal((await studyRequest({action:'start',prolificId:pid,prolificSessionId:'b'.repeat(24)},{env:settings})).status,403);
  assert.equal((await studyRequest({action:'start',prolificId:'{{%PROLIFIC_PID%}}',prolificSessionId:'b'.repeat(24)},{env:settings})).status,403);
 });
+
+test('researcher test PIDs (ffffffff...) on the live Prolific study are labeled test and never touch the main quotas',async t=>{
+ const settings={...env,STUDY_MODE:'prolific',STUDY_ENROLLMENT_OPEN:'true',PROLIFIC_COMPLETION_CODE:'CM7UW8YB'};
+ const urls=[];let created;
+ t.mock.method(globalThis,'fetch',async(url,options={})=>{
+  urls.push(decodeURIComponent(url));
+  if(url.includes('condition=in.'))return Response.json([]);
+  if(url.includes('/rpc/enroll_random_noun_v2')){const p=JSON.parse(options.body);created={kind:p.p_kind,test:p.p_test,pool:p.p_pool};return Response.json([{assigned_noun:'tile'}]);}
+  if(options.method==='POST'&&url.includes('/sessions')){const b=JSON.parse(options.body);created={kind:b.data_kind,test:b.test_session};return Response.json([b]);}
+  return Response.json([]);
+ });
+ const r=await studyRequest({action:'start',prolificId:'ffffffff'+'0'.repeat(16),prolificSessionId:'b'.repeat(24)},{env:settings});
+ assert.equal(r.status,200);assert.equal(created.kind,'test');assert.equal(created.test,true);if(created.pool)assert.equal(created.pool,'test');
+ assert.ok(urls.some(u=>u.includes('condition=in.')&&u.includes('data_kind=eq.test')));
+ assert.ok(!urls.some(u=>u.includes('data_kind=eq.main')));
+ // A real-looking PID still enrolls as main.
+ urls.length=0;await studyRequest({action:'start',prolificId:'6'+'a'.repeat(23),prolificSessionId:'b'.repeat(24)},{env:settings});
+ assert.equal(created.kind,'main');assert.equal(created.test,false);
+});

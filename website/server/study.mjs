@@ -127,7 +127,10 @@ export async function studyRequest(body, {env=process.env,cookie='',secure=true,
     const signed = issueSession(id,env,Date.now(),'walkthrough');
     return {...ok({walkthrough:true,testSession:true,prolificId:'PREVIEW',group:'AI-DIV',aiAccess:condition === 'random-noun' ? 'both' : condition || 'both'}),cookie:`${COOKIE}=${signed}; HttpOnly; SameSite=Strict; Path=/; Max-Age=7200${secure?'; Secure':''}`};
    }
-   const dataKind = env.STUDY_MODE === 'preview' ? 'preview' : env.STUDY_MODE === 'prolific' ? 'main' : env.STUDY_DATA_KIND === 'pilot' ? 'pilot' : 'test';
+   // Researcher test links for the live Prolific study: a PROLIFIC_PID starting with eight f's (never a real Prolific ID)
+   // is stored as data_kind 'test', never counts toward the condition quotas, and gets no completion code.
+   const researcherTest = env.STUDY_MODE === 'prolific' && /^f{8}/i.test(body.prolificId || '');
+   const dataKind = env.STUDY_MODE === 'preview' ? 'preview' : env.STUDY_MODE === 'prolific' ? (researcherTest ? 'test' : 'main') : env.STUDY_DATA_KIND === 'pilot' ? 'pilot' : 'test';
    // Personal pilot invitations never time out: each reopen extends the session. Bans (revoked) still end it.
    const ttl = invitation ? PILOT_SESSION_TTL_MS : 7200000;
    const sessionCookie = sid => `${COOKIE}=${issueSession(sid,env,Date.now(),'study',ttl)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${ttl/1000}${secure?'; Secure':''}`;
@@ -143,7 +146,7 @@ export async function studyRequest(body, {env=process.env,cookie='',secure=true,
    if (env.STUDY_MODE === 'prolific' && existing && verifyProlific(body) && existing.prolific_id !== body.prolificId) existing = null;
    const prolificResume = env.STUDY_MODE === 'prolific' && !existing && verifyProlific(body);
    if (prolificResume) {
-    existing = (await rows(env, `sessions?prolific_id=eq.${encodeURIComponent(body.prolificId)}&data_kind=eq.main&select=*&order=started_at.desc`))[0] || null;
+    existing = (await rows(env, `sessions?prolific_id=eq.${encodeURIComponent(body.prolificId)}&data_kind=eq.${dataKind}&select=*&order=started_at.desc`))[0] || null;
     if (existing?.revoked) return denied('This study session has ended. Please contact the researcher through Prolific.');
    }
    if ((invitation || prolificResume) && existing && !existing.finished_at) {
@@ -169,8 +172,8 @@ export async function studyRequest(body, {env=process.env,cookie='',secure=true,
    const group = 'AI-DIV';
    if (selectedCondition === 'random-noun') {
     const enrolled = await rows(env,'rpc/enroll_random_noun_v2',{method:'POST',body:JSON.stringify({
-     p_id:id,p_participant:prolificId,p_test:test,p_submission:test?null:prolificSession(body),
-     p_kind:dataKind,p_pool:test?dataKind:'main',p_override:nounOverride,p_nouns:NOUNS,
+     p_id:id,p_participant:prolificId,p_test:test||researcherTest,p_submission:test?null:prolificSession(body),
+     p_kind:dataKind,p_pool:test||researcherTest?dataKind:'main',p_override:nounOverride,p_nouns:NOUNS,
      p_prompt:NOUN_PROMPT,p_version:NOUN_PROMPT_VERSION,p_model:WRITING_MODEL
     })});
     if (!enrolled[0]?.assigned_noun) throw new Error('Could not assign noun');
@@ -179,7 +182,7 @@ export async function studyRequest(body, {env=process.env,cookie='',secure=true,
    const participant = await database(env,'participants',{method:'POST',body:JSON.stringify({prolific_id:prolificId,group_key:group})});
    if (participant.status === 409) return denied('This participant has already started the study. Please contact the researcher.');
    if (!participant.ok) throw new Error('Could not enroll');
-   await rows(env,'sessions',{method:'POST',body:JSON.stringify({id,prolific_id:prolificId,group_key:group,ai_access:access,condition:selectedCondition,test_session:test,data_kind:dataKind,prolific_submission_id:test?null:prolificSession(body),writing_model:WRITING_MODEL,expires_at:new Date(Date.now()+ttl).toISOString()})});
+   await rows(env,'sessions',{method:'POST',body:JSON.stringify({id,prolific_id:prolificId,group_key:group,ai_access:access,condition:selectedCondition,test_session:test||researcherTest,data_kind:dataKind,prolific_submission_id:test?null:prolificSession(body),writing_model:WRITING_MODEL,expires_at:new Date(Date.now()+ttl).toISOString()})});
    }
    return {...ok({sessionId:id,prolificId,group,aiAccess:access,testSession:test,dataKind}),cookie:sessionCookie(id)};
   }
