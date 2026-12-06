@@ -303,7 +303,7 @@ const InstructionsView: React.FC<{ meta: SessionMeta; sessionId?: string | null;
             {meta.group.includes("SELF") ? (
               <li><span className="font-bold">Do not use external AI tools</span> (e.g., Google, ChatGPT). We will be monitoring for prohibited AI usage using keystroke data, attention checks, and your final submission. <span className="font-bold text-red-500">If you are caught using AI, we will return your submission.</span></li>
             ) : (
-              <li>You will be provided with an in-app AI writing assistant to aid you in your creative writing task. You are <span className="font-bold">required to use the AI writing assistant when prompted</span>, but how you use it is up to you. Please do not use any external AI tools.</li>
+              <li>You are provided with an in-app AI writing assistant to aid in your creative writing task. You are <span className="font-bold">required to use the AI writing assistant when prompted</span>. Please do not use any external AI tools.</li>
             )}
           </ul>
         </div>
