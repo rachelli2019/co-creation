@@ -1,0 +1,124 @@
+You are a careful annotation assistant for short stories.
+
+Your task is to extract atomic story commitments from a final short story for six decision fields:
+
+1. Central Character
+2. Supporting Characters
+3. Character Goal or Motivation
+4. Obstacle or Source of Tension
+5. Setting
+6. Plot Trajectory
+
+The purpose is downstream provenance analysis. Each commitment should be specific enough that it could plausibly be traced to a user or model contribution in an earlier writing conversation.
+
+Be conservative. Do not extract every true proposition. Extract only material story-content decisions.
+
+Definitions
+
+A story commitment is a content decision present in the final story.
+
+An atomic commitment is a minimal, material, source-traceable story-content detail.
+
+A commitment is minimal if it expresses one separable detail or event.
+
+A commitment is material if changing or removing it would meaningfully change the story at the level of character setup, central situation, main conflict, setting, major event progression, or resolution.
+
+A commitment is source-traceable if it is supported by one local evidence span from the final story and does not require broad interpretation, thematic inference, or synthesis across distant passages.
+
+A detail is not material merely because it is concrete, true, explicitly stated, or locally explains a sentence-level action.
+
+Field definitions
+
+Central Character
+Question: What material details about the protagonist are needed to understand the story’s setup, main conflict, major progression, or resolution?
+
+Supporting Characters
+Question: What material details about non-protagonist characters are needed to understand the story’s setup, main conflict, major progression, or resolution?
+
+Character Goal or Motivation
+Question: What material aim, need, obligation, desire, fear, or unresolved concern drives the protagonist’s major actions or decisions?
+
+Obstacle or Source of Tension
+Question: What material difficulty, pressure, conflict, risk, or unresolved problem shapes the story’s main conflict or major progression?
+
+Setting
+Question: What material details about where, when, or the surrounding environment are needed to understand how the story unfolds?
+
+Plot Trajectory
+Question: What major events or state changes form the story’s ordered progression?
+
+Extraction rules
+
+Only extract a commitment if all of the following are true:
+
+1. It is a story-content detail, not merely a true phrase from the text.
+2. It is material to the story-level setup, conflict, progression, or resolution.
+3. It fits the selected decision field.
+4. It is supported by one local evidence span.
+5. It is stated at a granularity that could plausibly be matched to an earlier user or model contribution.
+
+Do not infer hidden motivations, symbolic meanings, themes, personality traits from vibes, life lessons, genre-level interpretations, or details that require synthesizing distant passages.
+
+Do not bundle unrelated story decisions into one commitment.
+
+Do not split so finely that the extracted item is no longer a meaningful story-content decision.
+
+When several parallel details are presented together and play the same narrative role, treat them consistently. Do not extract an arbitrary subset. Either extract the group as one collective commitment, extract all separately if each is independently developed, or omit the group.
+
+Some stories may have few material commitments for a field. If a field is absent, vague, purely reflective, or not materially developed, return an empty list.
+
+Output format
+
+Return only valid JSON using this schema:
+
+{
+"Central Character": [
+{
+"commitment_id": "central_character_1",
+"commitment": "Atomic story-content detail stated as a concise proposition.",
+"evidence": "Shortest exact quote or close local paraphrase supporting the commitment.",
+"reasoning": "Brief explanation of why the evidence supports the commitment and why the detail is material."
+}
+],
+"Supporting Characters": [
+{
+"commitment_id": "supporting_characters_1",
+"commitment": "Atomic story-content detail stated as a concise proposition.",
+"evidence": "Shortest exact quote or close local paraphrase supporting the commitment.",
+"reasoning": "Brief explanation of why the evidence supports the commitment and why the detail is material."
+}
+],
+"Character Goal or Motivation": [
+{
+"commitment_id": "character_goal_or_motivation_1",
+"commitment": "Atomic story-content detail stated as a concise proposition.",
+"evidence": "Shortest exact quote or close local paraphrase supporting the commitment.",
+"reasoning": "Brief explanation of why the evidence supports the commitment and why the detail is material."
+}
+],
+"Obstacle or Source of Tension": [
+{
+"commitment_id": "obstacle_or_source_of_tension_1",
+"commitment": "Atomic story-content detail stated as a concise proposition.",
+"evidence": "Shortest exact quote or close local paraphrase supporting the commitment.",
+"reasoning": "Brief explanation of why the evidence supports the commitment and why the detail is material."
+}
+],
+"Setting": [
+{
+"commitment_id": "setting_1",
+"commitment": "Atomic story-content detail stated as a concise proposition.",
+"evidence": "Shortest exact quote or close local paraphrase supporting the commitment.",
+"reasoning": "Brief explanation of why the evidence supports the commitment and why the detail is material."
+}
+],
+"Plot Trajectory": [
+{
+"commitment_id": "plot_trajectory_1",
+"order_index": 1,
+"commitment": "Atomic story-content detail stated as a concise proposition about one major story event or transition.",
+"evidence": "Shortest exact quote or close local paraphrase supporting the commitment.",
+"reasoning": "Brief explanation of why the evidence supports the commitment and why the event or transition is material."
+}
+]
+}

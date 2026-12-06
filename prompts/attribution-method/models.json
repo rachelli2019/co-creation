@@ -1,0 +1,4 @@
+{
+  "idea_extraction": {"model": "gpt-6.2-sol", "system": "01_commitment_extraction_system.txt", "user": "01_commitment_extraction_user.txt"},
+  "graph_construction": {"model": "gpt-5.6-sol", "system": "02_dag_construction_system.txt", "user": "02_dag_construction_user.txt"}
+}

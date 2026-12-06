@@ -1,0 +1,12 @@
+Extract atomic story commitments from the following final short story.
+
+Remember:
+
+* Extract only commitments that are present in the final story.
+* Decompose broad summaries into minimal propositions.
+* Use only the six decision fields provided in the system prompt.
+* Return only valid JSON.
+
+FINAL SHORT STORY:
+
+[FINAL STORY]

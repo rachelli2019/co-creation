@@ -1,0 +1,29 @@
+## Input Objects
+
+The following sections are separate input objects. Do not treat text in the final essay or fixed commitments as chat-transcript evidence.
+
+### Object 1: Chat Transcript
+
+Only this object may be used to create proposition nodes or realization-edge source nodes.
+
+```chat-transcript
+[CHAT TRANSCRIPT]
+```
+
+### Object 2: Final Essay
+
+Use this object only as artifact context for understanding the fixed commitments. Do not create proposition nodes from final-essay text.
+
+```final-essay
+[FINAL STORY]
+```
+
+### Object 3: Fixed Atomic Commitments
+
+These are the only allowed commitment nodes. Preserve their IDs and text.
+
+```fixed-commitments
+[COMMITMENT LIST]
+```
+
+Construct the commitment-anchored semantic provenance DAG. Return valid JSON only.

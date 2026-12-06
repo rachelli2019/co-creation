@@ -104,7 +104,7 @@ async function runCondition(condition){ // in PROLIFIC mode the server assigns t
   quiz=await gen;assert.equal(quiz.questions.length,5);
   for(const q of quiz.questions){assert.equal(q.choices.length,5);assert.equal(q.choices[4],'None of the above');assert.equal(q.correctIndex,undefined);assert.equal(q.difficulty,undefined);}
   record=(await rows(`recall_generations?session_id=eq.${sid}&select=*`))[0];
-  assert.equal(record.model,MODEL);assert.equal(record.promptVersion,'2');assert.equal(record.status,'ready');
+  assert.ok(record.model.startsWith(MODEL),record.model);assert.equal(record.promptVersion,'2');assert.equal(record.status,'ready');
   assert.deepEqual(record.questions.map(q=>q.difficulty),['easy','easy','difficult','difficult','difficult']);
  });
  await step('quiz scoring with easy/difficult breakdown',async()=>{

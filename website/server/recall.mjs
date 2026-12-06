@@ -26,11 +26,12 @@ export function validateQuestions(value) {
   });
   return value.questions;
 }
+export const RECALL_MODEL = 'gpt-6.2-sol'; // Same model as the writing assistant; not overridable by env.
 export async function generateQuestions(story, env, fetchImpl = fetch, brainstorm = '') {
   if (!env.OPENAI_API_KEY) throw new Error('Recall generation is not configured');
   const prompt = RECALL_PROMPT; // fixed in code (env RECALL_PROMPT is ignored so the brainstorm is always included)
   if (!prompt.includes('[STORY]')) throw new Error('Recall prompt must contain [STORY]');
-  const model = 'gpt-6.2-sol'; // Same model as the writing assistant; not overridable by env.
+  const model = RECALL_MODEL;
   const response = await fetchImpl('https://api.openai.com/v1/chat/completions', {
     method: 'POST', signal: AbortSignal.timeout(45000),
     headers: {'Content-Type': 'application/json', Authorization: `Bearer ${env.OPENAI_API_KEY}`},
@@ -45,7 +46,8 @@ export async function generateQuestions(story, env, fetchImpl = fetch, brainstor
   if (choice?.finish_reason !== 'stop' || choice.message?.refusal) throw new Error('Recall generation was incomplete or refused');
   // Store each question's intended difficulty with it (never sent to participants).
   const questions = validateQuestions(JSON.parse(choice.message.content)).map((q, i) => ({...q, difficulty: RECALL_DIFFICULTY[i]}));
-  return {questions, model, prompt, promptVersion: RECALL_PROMPT_VERSION};
+  // Store the provider-reported model version (e.g. a dated snapshot) when available.
+  return {questions, model: typeof data.model === 'string' && data.model ? data.model : model, prompt, promptVersion: RECALL_PROMPT_VERSION};
 }
 export function scoreQuestions(questions, answers) {
   if (!Array.isArray(answers) || answers.length !== 5 || answers.some(a => !Number.isInteger(a) || a < 0 || a > 4)) throw new Error('Answer all five questions');

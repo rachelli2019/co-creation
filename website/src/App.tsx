@@ -12,7 +12,7 @@ import { recallApi } from './recallApi';
 import type { RecallState, PostTaskResponse } from './PostTaskSurvey';
 import { studyApi, studyChatStream } from './studyApi';
 import { startStudy } from './StudyAccess';
-import { PHASE_SECONDS, aiEnabled, parseAIAccess } from './writingConfig';
+import { PHASE_SECONDS, BRAINSTORM_SECONDS, aiEnabled, parseAIAccess } from './writingConfig';
 import type { AIAccess, WritingPhase } from './writingConfig';
 const STUDY_AI_ACCESS = parseAIAccess(import.meta.env.VITE_WRITING_AI_ACCESS);
 
@@ -51,7 +51,6 @@ type GroupKey = "AI-DIV" | "AI-CONV" | "SELF-DIV" | "SELF-CONV";
 
 
 const todayISO = () => new Date().toISOString();
-const BRAINSTORM_SECONDS = 6 * 60;
 
 // Pastes at least this long go into the chat as a "Pasted text" chip instead of the textbox.
 const PASTE_CHIP_CHARS = 500;
@@ -1437,7 +1436,7 @@ const EditorView: React.FC<{
       if (!data.content) return;
       const assistantMessage = data.content;
       const totalMs = Math.round(performance.now() - sentAt);
-      requestAnimationFrame(()=>logInteraction(sessionId,phase,'chat_response_displayed','chat',{requestNumber:data.requestNumber,content:assistantMessage,streamed:true,firstTokenMs,totalMs}));
+      requestAnimationFrame(()=>logInteraction(sessionId,phase,'chat_response_displayed','chat',{requestNumber:data.requestNumber,content:assistantMessage,model:data.model,streamed:true,firstTokenMs,totalMs}));
       
       setAiMessages(msgs => streamed ? [...msgs.slice(0, -1), { role:"assistant", content: assistantMessage, requestNumber:data.requestNumber }] : [...msgs, { role:"assistant", content: assistantMessage, requestNumber:data.requestNumber }]);
       

@@ -1,6 +1,7 @@
 export type WritingPhase = 'rough' | 'final';
 export type AIAccess = 'rough' | 'final' | 'both' | 'neither';
 export const PHASE_SECONDS = 12 * 60;
+export const BRAINSTORM_SECONDS = 6 * 60;
 export function parseAIAccess(value: string | undefined): AIAccess {
   if (!value) return 'both';
   if (['rough', 'final', 'both', 'neither'].includes(value)) return value as AIAccess;

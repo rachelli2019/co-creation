@@ -2,7 +2,7 @@ import {randomUUID,randomInt} from 'node:crypto';
 import {database, equalSecret, issueSession, requireSession, readSession, COOKIE} from './study-auth.mjs';
 import {NOUNS, NOUN_PROMPT, NOUN_PROMPT_VERSION, writingPrompt} from './random-noun.mjs';
 // Pilot uses one fixed writing model for every session (including ones enrolled under gpt-6-luna).
-const WRITING_MODEL = 'gpt-6.2-sol';
+export const WRITING_MODEL = 'gpt-6.2-sol';
 // Reads an OpenAI chat-completions SSE stream, forwarding text deltas; returns the same shape as a non-streamed response.
 async function readChatStream(response,onDelta) {
  const decoder=new TextDecoder(); let buffer='', content='', model=WRITING_MODEL, usage=null, finish=null;
@@ -31,7 +31,7 @@ export function sectionSeconds(session,rough) {
 // Cost guardrail: cumulative per-participant allowance across phases and sessions.
 // Output tokens include hidden reasoning. No turn limit; each reply may use all remaining output.
 export const AI_INPUT_ALLOWANCE = 250000, AI_OUTPUT_ALLOWANCE = 150000; // $0.50 + $1.50 = $2.00 at gpt-6.2-sol rates ($2 / $10 per 1M)
-const MODEL_MAX_OUTPUT = 128000; // gpt-6.2-sol rejects larger max_completion_tokens
+export const MODEL_MAX_OUTPUT = 128000; // gpt-6.2-sol rejects larger max_completion_tokens
 const EXHAUSTED = 'Your AI allowance has been used. You can keep writing and submit your story.';
 const BUSY = 'An earlier AI request is still processing. Please wait a moment and try again.';
 async function chatWithAllowance(body,session,env,onDelta) {
