@@ -187,6 +187,8 @@ export async function recallRequest(body, {env = process.env, allowPreview = fal
       // Start the model only after Supabase confirms the immutable final story.
       const saved = (await claimed.json())[0];
       if (!saved || saved.story !== body.story || saved.status !== 'pending') throw new Error('Could not confirm saved story');
+      // Record when the final story was submitted (end of the final-draft section), once.
+      await database(env, `sessions?id=eq.${body.sessionId}&final_submitted_at=is.null`, {method: 'PATCH', body: JSON.stringify({final_submitted_at: saved.created_at})}).catch(() => {});
       record = saved;
       }
     }

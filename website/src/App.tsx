@@ -392,6 +392,8 @@ const BrainstormView: React.FC<{ onNext: () => void; meta: SessionMeta; value: s
   const draftKey = !meta.localPreview && sessionId ? `${sessionId}:brainstorm` : null;
   const [brainstormDeadline] = useSessionDraft(draftKey && `${draftKey}:deadline`, () => Date.now() + (DEV_MODE ? 0 : BRAINSTORM_SECONDS * 1000));
   useEffect(() => {writeDraft(draftKey && `${draftKey}:deadline`, brainstormDeadline);}, [draftKey, brainstormDeadline]);
+  // Server records when the brainstorm started (once), so time used per section can be computed.
+  useEffect(() => {if (draftKey) void studyApi({action: 'phase', phase: 'brainstorm', sessionId}).catch(() => {});}, [draftKey, sessionId]);
   const [timeRemaining, setTimeRemaining] = React.useState(() => Math.max(0, Math.ceil((brainstormDeadline - Date.now()) / 1000))); // seconds left in the brainstorm
   const [showConfirmation, setShowConfirmation] = React.useState(false);
   const [showReminder, setShowReminder] = React.useState<false | '2min' | '30sec'>(false);
@@ -794,7 +796,7 @@ const PromptView: React.FC<{ meta: SessionMeta; onNext: () => void }> = ({ meta,
         </table>
         <div className="my-10"></div>
         <p className="mb-2 text-gray-500 italic">
-          In the next step, you will be given at most 6 minutes to brainstorm and outline your story plan. Then, you will have 12 minutes for a rough draft and 12 minutes for a final draft. Your rough draft will carry into the final draft section. You do not need to use the entire allotted time. After multiple periods of inactivity, we will flag your submission for manual review.
+          In the next step, you will be given 6 minutes to brainstorm and outline your story plan. Then, you will have 12 minutes for a rough draft and 12 minutes for a final draft. Your rough draft will carry into the final draft section. You do not need to use the entire allotted time. After multiple periods of inactivity, we will flag your submission for manual review.
         </p>
       </>
     )
@@ -884,7 +886,7 @@ const PromptView: React.FC<{ meta: SessionMeta; onNext: () => void }> = ({ meta,
         </table>
         <div className="my-10"></div>
         <p className="mb-2 text-gray-500 italic">
-          In the next step, you will be given at most 6 minutes to brainstorm and outline your story plan. Then, you will have 12 minutes for a rough draft and 12 minutes for a final draft. Your rough draft will carry into the final draft section. You do not need to use the entire allotted time. After 30 seconds of inactivity, we will flag your submission for manual review.
+          In the next step, you will be given 6 minutes to brainstorm and outline your story plan. Then, you will have 12 minutes for a rough draft and 12 minutes for a final draft. Your rough draft will carry into the final draft section. You do not need to use the entire allotted time. After 30 seconds of inactivity, we will flag your submission for manual review.
         </p>
         
       </>
@@ -2023,7 +2025,7 @@ const StudyApp: React.FC<{preview?: boolean; access?: AIAccess; startAt?: 1 | 4}
     <Shell title="All set!">
       <div className="prose max-w-none">
         <h2 className="text-xl font-semibold">Thanks for participating! 🎉</h2>
-        {localPreview ? <p>Preview complete. No responses were sent to the study database or Prolific.</p> : meta?.testSession ? <p>Test complete. Your test responses have been saved. This is not a paid Prolific submission.</p> : <p>Your responses have been recorded. {completionCode && <>Return to Prolific <a href={`https://app.prolific.com/submissions/complete?cc=${encodeURIComponent(completionCode)}`} className="text-blue-600 underline">using this link</a>. Your completion code is {completionCode}.</>}</p>}
+        {localPreview ? <p>Preview complete. No responses were sent to the study database or Prolific.</p> : !completionCode && meta?.testSession ? <p>Test complete. Your test responses have been saved. This is not a paid Prolific submission.</p> : <p>Your responses have been recorded. {completionCode && <>Return to Prolific <a href={`https://app.prolific.com/submissions/complete?cc=${encodeURIComponent(completionCode)}`} className="text-blue-600 underline">using this link</a>. Your completion code is {completionCode}.</>}</p>}
         {localPreview && previewSubmission && <details className="mt-4"><summary>Inspect test submission</summary><pre className="mt-3 whitespace-pre-wrap text-sm">{JSON.stringify(previewSubmission, null, 2)}</pre></details>}
         {meta?.prolificId && (
           <p className="text-sm text-gray-600">Prolific ID: <span className="font-mono">{meta.prolificId}</span></p>

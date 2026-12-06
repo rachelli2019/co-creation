@@ -17,6 +17,16 @@ async function readChatStream(response,onDelta) {
  return {model,usage,choices:[{message:{content},finish_reason:finish}]};
 }
 const ok = data => ({status:200,data});
+// Time used in each section (seconds) vs. time allowed, from server timestamps:
+// brainstorm = brainstorm start -> rough start; rough = rough start -> rough draft saved; final = final start -> final story submitted.
+export function sectionSeconds(session,rough) {
+ const t=x=>x?Date.parse(x):NaN, used=(a,b)=>Number.isFinite(t(a))&&Number.isFinite(t(b))?Math.max(0,Math.round((t(b)-t(a))/1000)):null;
+ return {
+  brainstorm:{used:used(session.brainstorm_started_at,session.rough_started_at),allowed:360},
+  rough:{used:used(session.rough_started_at,rough?.payload?.completedAt||rough?.created_at),allowed:720},
+  final:{used:used(session.final_started_at,session.final_submitted_at),allowed:720},
+ };
+}
 
 // Cost guardrail: cumulative per-participant allowance across phases and sessions.
 // Output tokens include hidden reasoning. No turn limit; each reply may use all remaining output.
@@ -158,7 +168,7 @@ export async function studyRequest(body, {env=process.env,cookie='',secure=true,
     if ((existing.data_kind || 'test') !== dataKind) return denied('Please open this study in a separate browser profile.');
     if (condition && (existing.condition || existing.ai_access) !== condition) return denied('This session already has a different condition. Use a separate browser profile for a new test session; an existing participant cannot switch conditions.');
     if (nounOverride && existing.assigned_noun !== nounOverride) return denied('This session already has a noun. Use a separate browser profile for a new pilot test.');
-    return {...ok({sessionId:existing.id,prolificId:existing.prolific_id,group:existing.group_key,aiAccess:existing.ai_access,testSession:existing.test_session,dataKind:existing.data_kind,completed:!!existing.finished_at,completionCode:existing.finished_at && !existing.test_session ? env.PROLIFIC_COMPLETION_CODE : null}), ...(invitation || prolificResume ? {cookie:sessionCookie(existing.id)} : {})};
+    return {...ok({sessionId:existing.id,prolificId:existing.prolific_id,group:existing.group_key,aiAccess:existing.ai_access,testSession:existing.test_session,dataKind:existing.data_kind,completed:!!existing.finished_at,completionCode:existing.finished_at && (!existing.test_session || env.STUDY_MODE === 'prolific') ? env.PROLIFIC_COMPLETION_CODE : null}), ...(invitation || prolificResume ? {cookie:sessionCookie(existing.id)} : {})};
    }
    const test = ['test','preview'].includes(env.STUDY_MODE);
    if (!test && !/^[A-Z0-9]{6,16}$/.test(env.PROLIFIC_COMPLETION_CODE || '')) return denied('Study completion is not configured.');
@@ -216,7 +226,7 @@ export async function studyRequest(body, {env=process.env,cookie='',secure=true,
    return ok({saved:true});
   }
   if (body.action === 'phase') {
-   if (!['rough','final'].includes(body.phase)) return denied();
+   if (!['brainstorm','rough','final'].includes(body.phase)) return denied();
    if (body.phase === 'final') {
     const rough = await rows(env,`study_records?session_id=eq.${session.id}&kind=eq.rough_draft&select=session_id`);
     if (!rough.length) return denied('Please finish your rough draft first.');
@@ -239,13 +249,13 @@ export async function studyRequest(body, {env=process.env,cookie='',secure=true,
   if(body.action==='finish') {
    const quiz=(await rows(env,`recall_generations?session_id=eq.${session.id}&select=story,responses`))[0];
    const survey=(await rows(env,`study_records?session_id=eq.${session.id}&kind=eq.survey&select=payload`))[0];
-   const rough=(await rows(env,`study_records?session_id=eq.${session.id}&kind=eq.rough_draft&select=payload`))[0];
+   const rough=(await rows(env,`study_records?session_id=eq.${session.id}&kind=eq.rough_draft&select=payload,created_at`))[0];
    if((!quiz?.responses && !(session.data_kind === 'preview' && quiz?.story))||!survey||!rough) return denied('Please submit the survey and quiz first.');
    const chat=await rows(env,`ai_requests?session_id=eq.${session.id}&order=request_number.asc&select=prompt,response`);
    const payload={session_id:session.id,brainstorm_text:rough.payload.brainstorm||'',final_text:quiz.story,word_count:quiz.story.trim().split(/\s+/).length,attention_meta:body.attentionMeta||{},survey_responses:{...survey.payload,quiz:quiz.responses || {status:'skipped_preview'}},ai_transcript:chat.flatMap(x=>[{role:'user',content:x.prompt},...(x.response?[{role:'assistant',content:x.response}]:[])])};
    await rows(env,'submissions?on_conflict=session_id',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=representation'},body:JSON.stringify(payload)});
-   await rows(env,`sessions?id=eq.${session.id}&finished_at=is.null`,{method:'PATCH',body:JSON.stringify({finished_at:new Date().toISOString()})});
-   return ok({saved:true,completionCode:session.test_session?null:env.PROLIFIC_COMPLETION_CODE});
+   await rows(env,`sessions?id=eq.${session.id}&finished_at=is.null`,{method:'PATCH',body:JSON.stringify({finished_at:new Date().toISOString(),section_seconds:sectionSeconds(session,rough)})});
+   return ok({saved:true,completionCode:session.test_session && env.STUDY_MODE !== 'prolific' ? null : env.PROLIFIC_COMPLETION_CODE});
   }
   return {status:400,data:{error:'Unknown action'}};
  } catch(error) {console.error('Study request failed:',error.message);return {status:503,data:{error:'The study could not save or load your data. Please retry or contact the researcher.'}};}
