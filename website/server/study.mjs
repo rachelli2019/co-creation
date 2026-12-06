@@ -194,7 +194,7 @@ export async function studyRequest(body, {env=process.env,cookie='',secure=true,
    if (!participant.ok) throw new Error('Could not enroll');
    await rows(env,'sessions',{method:'POST',body:JSON.stringify({id,prolific_id:prolificId,group_key:group,ai_access:access,condition:selectedCondition,test_session:test||researcherTest,data_kind:dataKind,prolific_submission_id:test?null:prolificSession(body),writing_model:WRITING_MODEL,expires_at:new Date(Date.now()+ttl).toISOString()})});
    }
-   return {...ok({sessionId:id,prolificId,group,aiAccess:access,testSession:test,dataKind}),cookie:sessionCookie(id)};
+   return {...ok({sessionId:id,prolificId,group,aiAccess:access,testSession:test||researcherTest,dataKind}),cookie:sessionCookie(id)};
   }
   if (env.STUDY_MODE === 'walkthrough') return denied('Preview does not save study data.');
   const session = await requireSession(cookie,body,env);

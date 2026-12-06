@@ -2,6 +2,8 @@
 // Deploy with STUDY_MODE=test, STUDY_TEST_OPEN_ENTRY=true, STUDY_ASSIGNMENT=balanced, then run:
 //   TEST_STUDY_URL=https://<deployment>.vercel.app node tests/hosted-e2e.mjs
 // Creates synthetic sessions labeled data_kind 'test' (prolific_id TEST-...). Never touches participant sessions.
+// Live Prolific study: PROLIFIC=true TEST_STUDY_URL=https://creative-writing-study.vercel.app node tests/hosted-e2e.mjs
+//   uses researcher test PIDs (ffffffff...), lets the server assign conditions, and checks they stay out of 'main'.
 import assert from 'node:assert/strict';
 import {readFileSync,existsSync} from 'node:fs';
 import {database} from '../server/study-auth.mjs';
@@ -12,6 +14,8 @@ const base=process.env.TEST_STUDY_URL?.replace(/\/$/,'');
 assert.ok(base?.startsWith('https://'),'Set TEST_STUDY_URL to a test-mode deployment');
 const only=process.env.CONDITIONS?.split(',');
 const MODEL='gpt-6.2-sol';
+const PROLIFIC=process.env.PROLIFIC==='true';
+const hex=n=>[...crypto.getRandomValues(new Uint8Array(n/2))].map(b=>b.toString(16).padStart(2,'0')).join('');
 const outline=JSON.stringify({quick_ideas:'SYNTHETIC TEST',main_char:'Mira, a lighthouse keeper, and her brother Theo',setting:'A lighthouse during one stormy afternoon',conflict:'The lamp fails as a ship approaches',resolution:'A brass compass helps them find the spare bulb',plot:'Storm; lamp fails; search; repair; ship passes safely'});
 let failures=0;
 async function rows(path,options){const r=await database(env,path,options);assert.equal(r.ok,true,`Database ${path}: ${r.status}`);return r.json();}
@@ -43,20 +47,25 @@ function client(){
 }
 async function advance(sessionId,field,seconds){
  const s=(await rows(`sessions?id=eq.${sessionId}&select=test_session,prolific_id`))[0];
- assert.equal(s.test_session,true);assert.ok(s.prolific_id.startsWith('TEST-'));
+ assert.equal(s.test_session,true);assert.ok(/^(TEST-|ffffffff)/.test(s.prolific_id),'refusing to modify a non-test session');
  const u=await rows(`sessions?id=eq.${sessionId}&test_session=eq.true`,{method:'PATCH',body:JSON.stringify({[field]:new Date(Date.now()-seconds*1000).toISOString()})});
  assert.equal(u.length,1);
 }
 async function step(name,fn){try{await fn();console.log(`  PASS ${name}`);}catch(e){failures++;console.log(`  FAIL ${name}: ${e.message}`);throw e;}}
 const access={rough:['rough'],final:['final'],both:['rough','final'],'random-noun':['rough','final']};
-async function runCondition(condition){
+async function runCondition(condition){ // in PROLIFIC mode the server assigns the condition
  console.log(`\n== ${condition} ==`);
  const c=client();
- const start=await c.call('/api/study',{action:'start',condition});
- const sid=c.id;console.log(`  session ${sid}`);
- await step('start: correct AI access',async()=>{assert.equal(start.aiAccess,condition==='random-noun'?'both':condition);assert.equal(start.testSession,true);});
+ const pid='ffffffff'+hex(16);
+ const start=await c.call('/api/study',PROLIFIC?{action:'start',prolificId:pid,prolificSessionId:hex(24)}:{action:'start',condition});
+ const sid=c.id;
  const s0=(await rows(`sessions?id=eq.${sid}&select=*`))[0];
+ if(PROLIFIC){condition=s0.condition;console.log(`  session ${sid} (${pid}) assigned ${condition}`);
+  await step('researcher test PID stored as test data, not main',async()=>{assert.equal(s0.data_kind,'test');assert.equal(s0.test_session,true);assert.equal(s0.prolific_id,pid);assert.ok(s0.prolific_submission_id);});}
+ else console.log(`  session ${sid}`);
+ await step('start: correct AI access',async()=>{assert.equal(start.aiAccess,condition==='random-noun'?'both':condition);if(!PROLIFIC||process.env.STRICT==='true')assert.equal(start.testSession,true);});
  await step('session stores condition and current model',async()=>{assert.equal(s0.condition,condition);assert.equal(s0.writing_model,MODEL);if(condition==='random-noun'){assert.ok(s0.assigned_noun);assert.ok(s0.writing_system_prompt.includes(s0.assigned_noun));}});
+ await c.call('/api/study',{action:'phase',phase:'brainstorm'});
  await c.call('/api/study',{action:'snapshots',items:[{phase:'brainstorm',textbox:'main',text:outline}]});
  await c.call('/api/study',{action:'phase',phase:'rough'});
  let rough='SYNTHETIC rough draft written without AI. Mira and Theo climb the lighthouse in the storm and find the spare bulb with a brass compass.';
@@ -103,7 +112,12 @@ async function runCondition(condition){
   assert.equal(s.score,5);assert.deepEqual(s.byDifficulty,{easy:{score:2,total:2},difficult:{score:3,total:3}});
  });
  await step('survey saved with server-assigned credit wording (client value ignored)',async()=>{const r=(await rows(`study_records?session_id=eq.${sid}&kind=eq.survey&select=payload`))[0];assert.equal(r.payload.creditVariant,variant);});
- await step('finish stores submission',async()=>{await c.call('/api/study',{action:'finish',attentionMeta:{synthetic:true}});const sub=await rows(`submissions?session_id=eq.${sid}&select=final_text`);assert.equal(sub.length,1);assert.equal(sub[0].final_text,finalText);});
+ await step('finish stores submission',async()=>{const f=await c.call('/api/study',{action:'finish',attentionMeta:{synthetic:true}});if(PROLIFIC)assert.ok(f.completionCode,'Prolific ending must show the completion code');const sub=await rows(`submissions?session_id=eq.${sid}&select=final_text`);assert.equal(sub.length,1);assert.equal(sub[0].final_text,finalText);});
+ await step('time used per section saved',async()=>{const s=(await rows(`sessions?id=eq.${sid}&select=section_seconds,brainstorm_started_at,final_submitted_at`))[0];
+  assert.ok(s.brainstorm_started_at,'no brainstorm start');assert.ok(s.final_submitted_at,'no final submission time');
+  for(const k of ['brainstorm','rough','final'])assert.equal(typeof s.section_seconds?.[k]?.used,'number',`${k} not timed`);
+  assert.deepEqual(['brainstorm','rough','final'].map(k=>s.section_seconds[k].allowed),[360,720,720]);
+  console.log(`    used (s): ${JSON.stringify(Object.fromEntries(Object.entries(s.section_seconds).map(([k,v])=>[k,v.used])))}`);});
 }
 async function balancedStart(){
  console.log('\n== balanced assignment (no condition in URL) ==');
@@ -111,8 +125,10 @@ async function balancedStart(){
  for(let i=0;i<4;i++){const c=client();const r=await c.call('/api/study',{action:'start'});const s=(await rows(`sessions?id=eq.${c.id}&select=condition`))[0];seen.push(s.condition);}
  await step(`assigns one of the four conditions (${seen.join(', ')})`,async()=>{for(const x of seen)assert.ok(['rough','final','both','random-noun'].includes(x),x);});
 }
+const mainBefore=PROLIFIC?(await rows(`sessions?data_kind=eq.main&select=id`)).length:0;
 for(const condition of only||['rough','final','both','random-noun']){try{await runCondition(condition);}catch{ /* reported */ }}
-if(process.env.SKIP_BALANCED!=='true'){try{await balancedStart();}catch{}}
+if(PROLIFIC)await step('no main-study sessions were created',async()=>{assert.equal((await rows(`sessions?data_kind=eq.main&select=id`)).length,mainBefore);}).catch(()=>{});
+else if(process.env.SKIP_BALANCED!=='true'){try{await balancedStart();}catch{}}
 await step('database tables deny public reads',async()=>{for(const t of ['sessions','participants','snapshots','submissions','study_records','recall_generations','ai_requests']){const r=await fetch(`${env.SUPABASE_URL}/rest/v1/${t}?select=*`,{headers:{apikey:'sb_publishable_s1yOYaTB8xev-Hb0iXpP9A_ehQu-Oon'}});assert.ok([401,403].includes(r.status),`${t} allowed public reads`);}}).catch(()=>{});
 console.log(failures?`\n${failures} check(s) FAILED`:'\nALL CHECKS PASSED');
 process.exit(failures?1:0);
