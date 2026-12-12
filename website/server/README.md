@@ -15,10 +15,14 @@ Preview noun allocation is separate from pilot and main noun pools. Only preview
 ### Interaction timeline (logging version 1)
 
 Apply `interaction-schema.sql` before deploying interaction logging. `interaction_events`
-contains draft/chat keydown and keyup, text-edit deltas, selections, focus, visibility,
+contains brainstorm/draft/chat keydown and keyup, text-edit deltas, selections, focus, visibility,
 shortcut clicks, chat submissions, response-display markers, and phase checkpoints.
-Only the rough/final writing interface is instrumented. No document-wide keystrokes
-outside those two textareas are recorded. Snapshots remain in `snapshots`.
+For existing databases, apply `brainstorm-interaction-schema.sql` before deploying
+brainstorm logging. New databases can use the updated `interaction-schema.sql`.
+The brainstorm and rough/final writing interfaces are instrumented. Brainstorm events
+use phase `brainstorm` and targets `quick_ideas`, `main_char`, `setting`, `conflict`,
+`resolution`, and `plot`. No keystrokes outside these fields and the draft/chat
+textareas are recorded. Local previews do not log. Snapshots remain in `snapshots`.
 
 Use `(session_id, stream_id, sequence)` for exact ordering within a page load.
 `elapsed_ms` is monotonic time since that page loaded; `client_at` spans reloads

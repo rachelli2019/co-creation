@@ -5,7 +5,7 @@ create table public.interaction_events (
  stream_id uuid not null, sequence bigint not null check(sequence>0),
  client_at timestamptz not null, elapsed_ms double precision not null,
  received_at timestamptz not null default now(),
- phase text not null check(phase in ('rough','final')),
+ phase text not null check(phase in ('brainstorm','rough','final')),
  type text not null, target text not null, payload jsonb not null default '{}',
  version integer not null default 1,
  unique(session_id,stream_id,sequence)

@@ -42,7 +42,7 @@ The new Supabase project is `co-creation-study` (`dcazrcrvcwwsrdekrioi`). `serve
 - `STUDY_AI_ACCESS` is the server-authoritative rough/final/both/neither schedule; the existing study group remains AI-DIV. Changing it affects new sessions only.
 - The backend enforces phase-specific AI availability, 10-minute AI windows, and an atomic 15-call budget shared across drafts. Chat context is loaded from stored messages. `server/writing-prompt.mjs` contains the writing assistant prompt.
 
-GitHub pushes deploy automatically with `website` as the Vercel root. CLI deployments now run from the repository root with `--project co-creation-study --scope rachel-research`. Vercel login protection is disabled as requested; real-study access checks remain server-side. Keep production enrollment closed until recruitment is configured. The credit-question bonus is up to $1.
+GitHub pushes deploy automatically with `website` as the Vercel root. Production releases must be committed and pushed to `study-release`, which triggers the tracked Vercel deployment. Do not manually deploy or promote production through the Vercel CLI. Vercel login protection is disabled as requested; real-study access checks remain server-side. Keep production enrollment closed until recruitment is configured. The credit-question bonus is up to $1.
 
 ## Post-task survey and story recall
 
@@ -110,7 +110,7 @@ Survey version 18 replaces the eight trust items with the six supplied statement
 
 ## GitHub deployments
 
-Vercel project `co-creation-study` is connected to `rachelli2019/co-creation`, with `website` as its root directory. Pushes to `main` create Preview deployments; `codex/study-release` is the Production branch. Update the release branch only when intentionally releasing the participant study.
+Vercel project `co-creation-study` is connected to `rachelli2019/co-creation`, with `website` as its root directory. Pushes to `main` create Preview deployments; `study-release` is the Production branch. Update the release branch only when intentionally releasing the participant study.
 
 The OpenAI key is configured server-side for Production and for Preview on `main`. Other preview branches do not inherit that branch-specific key. The shared Preview is still configured as a simulated walkthrough; adding a key alone does not enable real model calls or database writes. Real-backend testing requires a separate configuration step.
 

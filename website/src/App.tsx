@@ -1,5 +1,5 @@
 import {startDeadlineClock} from './deadlineClock';
-import {useWritingLog} from './useWritingLog';
+import {useWritingLog,useTextFieldLog} from './useWritingLog';
 import {logInteraction,flushInteractions} from './interactionLog';
 import {useSessionDraft, readDraft, writeDraft} from './useSessionDraft';
 import { previewBrainstorm, outlineText } from './previewBrainstorm';
@@ -404,6 +404,7 @@ const BrainstormView: React.FC<{ onNext: () => void; meta: SessionMeta; value: s
   const [conflict, set_conflict] = useSessionDraft(draftKey && `${draftKey}:conflict`, '')
   const [resolution, set_resolution] = useSessionDraft(draftKey && `${draftKey}:resolution`, '')
   const [plot, set_plot] = useSessionDraft(draftKey && `${draftKey}:plot`, '')
+  useTextFieldLog(sessionId,'brainstorm',!meta.localPreview,{quick_ideas,main_char,setting,conflict,resolution,plot});
   
   // Ref to track current brainstorm value without re-renders
   const valueRef = React.useRef(value);
@@ -640,6 +641,7 @@ const BrainstormView: React.FC<{ onNext: () => void; meta: SessionMeta; value: s
 <div className="mb-6">
 <h2 className="text-xl font-bold mb-3 text-gray-800">Quick Ideas</h2>
       <textarea
+data-trace="quick_ideas"
 value={quick_ideas}
 onChange={(e) => set_quick_ideas(e.target.value)}
 
@@ -659,6 +661,7 @@ placeholder="Jot down as many ideas as possible for your story."
 <p className="mb-3 text-sm text-gray-600">Who is your main character? What are their traits?
 Additionally, what is your character's goal in the story? What do they want?</p>
 <textarea
+data-trace="main_char"
 value={main_char}
 onChange={(e) => set_main_char(e.target.value)}
 
@@ -673,6 +676,7 @@ placeholder="Who is your main character?"
 <p className="mb-3 text-sm text-gray-600">Where does this story take place? When does this story take place? What time period does the
 story occur over (1 year? 1 day? 20 minutes?)</p>
 <textarea
+data-trace="setting"
 value={setting}
 onChange={(e) => set_setting(e.target.value)}
 
@@ -687,6 +691,7 @@ placeholder="Where and when does the story take place?"
 <p className="mb-3 text-sm text-gray-600">What is the main conflict of this story? How does this conflict
 prevent the character from getting what they want? </p>
 <textarea
+data-trace="conflict"
 value={conflict}
 onChange={(e) => set_conflict(e.target.value)}
 
@@ -700,6 +705,7 @@ placeholder="What problem drives the story?"
 <label className="block mb-1 text-sm font-medium text-gray-700">Resolution</label>
 <p className="mb-3 text-sm text-gray-600">How does the story end? Does the main character achieve their goal? Why or why not? </p>
 <textarea
+data-trace="resolution"
 value={resolution}
 onChange={(e) => set_resolution(e.target.value)}
 
@@ -714,6 +720,7 @@ placeholder="How is the conflict resolved?"
 <p className="mb-3 text-sm text-gray-600">Now, write out the events of the story. How does the story
 get from beginning to end? What happens? How is the resolution reached?</p>
 <textarea
+data-trace="plot"
 value={plot}
 onChange={(e) => set_plot(e.target.value)}
 
