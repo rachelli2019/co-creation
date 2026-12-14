@@ -92,6 +92,8 @@ export default function PostTaskSurvey({hasAI, aiAccess, recall, preview, sessio
   const [saving, setSaving] = useState(false);
   const [surveySubmittedAt, setSurveySubmittedAt] = useSessionDraft<string | null>(draftKey && `${draftKey}:submitted`, null);
   const [error, setError] = useState('');
+  // A submitted survey (also when restored by a recovery link in a new tab) goes straight to the quiz.
+  useEffect(() => { if (surveySubmittedAt && page !== pages.length) setPage(pages.length); }, [surveySubmittedAt, page, pages.length, setPage]);
   const isRecall = page === pages.length;
   const current = pages[page];
   const valid = isRecall ? recall.status === 'ready' && recall.data.questions.every(q => recallAnswers[q.id] !== undefined) : current.questions.every(q => {

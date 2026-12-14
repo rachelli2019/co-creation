@@ -1978,6 +1978,8 @@ const StudyApp: React.FC<{preview?: boolean; access?: AIAccess; startAt?: 1 | 4}
         setAiTranscript(saved.aiTranscript); setAttentionMeta(saved.attentionMeta);
         setTotalViolations(saved.totalViolations); setCompletionCode(saved.completionCode);
       }
+      // Researcher recovery link (&resume=quiz): open the quiz when this tab has no saved place. Finishing still requires the saved survey and quiz answers on the server.
+      else if (new URLSearchParams(window.location.search).get('resume') === 'quiz') {writeDraft(`${started.sessionId}:survey:submitted`, new Date().toISOString()); setStep(5);}
       if (started.completed) {setStep(4.1); setCompletionCode(started.completionCode);}
       setSessionId(started.sessionId);
       setLoaded(true);
