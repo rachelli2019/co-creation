@@ -110,14 +110,16 @@ test('server chooses preview/pilot/test labels, ignores client main label, and o
  for(const kind of ['pilot','test','main'])assert.ok(!phaseAllowed({...session,data_kind:kind},'rough',730000));
 });
 
+const globalEnv=env;
 test('interaction ingest binds session server-side, validates data and requests retry deduplication',async t=>{
+ const env={...globalEnv,LOGGING_SUPABASE_URL:'https://logging.invalid',LOGGING_SUPABASE_SECRET_KEY:'sb_secret_test'};
  const writes=[];
  t.mock.method(globalThis,'fetch',async(url,options)=>{
   if(url.includes('/sessions?'))return Response.json([{id,expires_at:new Date(Date.now()+60000).toISOString()}]);
   writes.push({url,options});return Response.json([]);
  });
  const cookie=`study_session=${issueSession(id,env)}`;
- const event={event_id:id,stream_id:id,sequence:1,client_at:new Date().toISOString(),elapsed_ms:2,phase:'rough',type:'keydown',target:'draft',payload:{key:'a'},session_id:'forged'};
+ const event={event_id:id,stream_id:id,sequence:1,client_at:new Date().toISOString(),elapsed_ms:2,phase:'rough',version:2,type:'edit',target:'draft',payload:{start:0,inserted:'a',deleted:''},session_id:'forged'};
  assert.equal((await studyRequest({action:'events',items:[event]},{env,cookie})).status,200);
  assert.equal(JSON.parse(writes[0].options.body)[0].session_id,id);
  assert.match(writes[0].options.headers.Prefer,/ignore-duplicates/);

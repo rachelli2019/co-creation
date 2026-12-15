@@ -1,5 +1,5 @@
 import {useEffect,useRef} from 'react';
-import {logInteraction,flushInteractions,textEdit} from './interactionLog';
+import {logInteraction,flushInteractionsInBackground,textEdit} from './interactionLog';
 export function useWritingLog(sessionId:string|null|undefined,phase:string,enabled:boolean,text:string,chat:string) {
  useTextFieldLog(sessionId,phase,enabled,{draft:text,chat});
 }
@@ -12,7 +12,7 @@ export function useTextFieldLog(sessionId:string|null|undefined,phase:string,ena
   if(!enabled||!sessionId)return;
   const record=(type:string,target:string,payload:Record<string,unknown>={})=>logInteraction(sessionId,phase,type,target,payload);
   record('phase_open','page');
-  for(const target of Object.keys(previous.current))record('checkpoint',target,{text:previous.current[target],offsetUnit:'UTF-16'});
+
   const listener=(event:Event)=>{
    const el=event.target;
    if(!(el instanceof HTMLTextAreaElement))return;
@@ -22,21 +22,22 @@ export function useTextFieldLog(sessionId:string|null|undefined,phase:string,ena
    if(event.type==='beforeinput') {
     const e=event as InputEvent;input.current[target]={inputType:e.inputType,isComposing:e.isComposing,selectionBefore:selection};return;
    }
-   if(event.type==='keydown'||event.type==='keyup') {
-    const e=event as KeyboardEvent;record(event.type,target,{key:e.key,code:e.code,repeat:e.repeat,ctrl:e.ctrlKey,meta:e.metaKey,alt:e.altKey,shift:e.shiftKey,isComposing:e.isComposing,selection});
-   } else record(event.type==='select'?'selection':event.type,target,{selection});
+   if(event.type==='input') {
+    record('edit',target,{...textEdit(previous.current[target],el.value),...(input.current[target]||{inputType:'unknown'}),offsetUnit:'UTF-16'});
+    previous.current[target]=el.value;delete input.current[target];
+   } else record(event.type,target,{selection});
   };
   const click=(e:Event)=>{
    const button=e.target instanceof Element?e.target.closest('button'):null;
    const label=button?.textContent?.trim();
    if(label&&['Add to draft','Add draft to prompt','Add outline to prompt','Add outline to chatbox'].includes(label))record('shortcut','page',{action:label,requestNumber:button?.dataset.requestNumber ? Number(button.dataset.requestNumber) : null});
   };
-  const visibility=()=>{record('visibility','page',{state:document.visibilityState});void flushInteractions(sessionId).catch(()=>{});};
-  const events=['keydown','keyup','beforeinput','focus','blur','select'];
+  const visibility=()=>{record('visibility','page',{state:document.visibilityState});flushInteractionsInBackground(sessionId);};
+  const events=['beforeinput','input','focus','blur'];
   events.forEach(type=>document.addEventListener(type,listener,true));
   document.addEventListener('click',click,true);document.addEventListener('visibilitychange',visibility);
-  const timer=setInterval(()=>{void flushInteractions(sessionId).catch(()=>{});},3000);
-  return ()=>{clearInterval(timer);events.forEach(type=>document.removeEventListener(type,listener,true));document.removeEventListener('click',click,true);document.removeEventListener('visibilitychange',visibility);void flushInteractions(sessionId).catch(()=>{});};
+
+  return ()=>{events.forEach(type=>document.removeEventListener(type,listener,true));document.removeEventListener('click',click,true);document.removeEventListener('visibilitychange',visibility);record('phase_close','page');flushInteractionsInBackground(sessionId);};
  },[sessionId,phase,enabled]);
  useEffect(()=>{
   for(const [target,next] of Object.entries(fields)) {

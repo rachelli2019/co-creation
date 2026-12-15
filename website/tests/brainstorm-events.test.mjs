@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import {issueSession} from '../server/study-auth.mjs';
 import {studyRequest} from '../server/study.mjs';
 
-const env={STUDY_SESSION_SECRET:'test-secret-at-least-thirty-two-characters',SUPABASE_URL:'https://example.invalid',SUPABASE_SERVICE_ROLE_KEY:'test'};
+const env={STUDY_SESSION_SECRET:'test-secret-at-least-thirty-two-characters',LOGGING_SUPABASE_URL:'https://logging.invalid',LOGGING_SUPABASE_SECRET_KEY:'sb_secret_test',SUPABASE_URL:'https://example.invalid',SUPABASE_SERVICE_ROLE_KEY:'test'};
 const id='12345678-1234-1234-1234-123456789abc';
 const fields=['quick_ideas','main_char','setting','conflict','resolution','plot'];
-const event=(target,sequence,phase='brainstorm')=>({event_id:crypto.randomUUID(),stream_id:id,sequence,client_at:new Date().toISOString(),elapsed_ms:sequence,phase,type:'keydown',target,payload:{key:'a',code:'KeyA'}});
+const event=(target,sequence,phase='brainstorm')=>({event_id:crypto.randomUUID(),stream_id:id,sequence,client_at:new Date().toISOString(),elapsed_ms:sequence,phase,version:2,type:'edit',target,payload:{start:0,inserted:'a',deleted:'',inputType:'insertText'}});
 
 test('brainstorm events persist for each field alongside existing writing events',async t=>{
  const stored=[];

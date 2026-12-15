@@ -1,3 +1,4 @@
+import {loggingRequest} from './logging.mjs';
 import {randomUUID,randomInt} from 'node:crypto';
 import {database, equalSecret, issueSession, requireSession, readSession, COOKIE} from './study-auth.mjs';
 import {NOUNS, NOUN_PROMPT, NOUN_PROMPT_VERSION, writingPrompt} from './random-noun.mjs';
@@ -197,6 +198,7 @@ export async function studyRequest(body, {env=process.env,cookie='',secure=true,
    return {...ok({sessionId:id,prolificId,group,aiAccess:access,testSession:test||researcherTest,dataKind}),cookie:sessionCookie(id)};
   }
   if (env.STUDY_MODE === 'walkthrough') return denied('Preview does not save study data.');
+  if(body.action==='events')return await loggingRequest(body,{env,cookie});
   const session = await requireSession(cookie,body,env);
   if (!session) return denied('A valid study session is required.');
   if(body.action==='credit_variant') {
@@ -208,17 +210,6 @@ export async function studyRequest(body, {env=process.env,cookie='',secure=true,
    if(set.length) return ok({variant});
    const stored=(await rows(env,`sessions?id=eq.${session.id}&select=credit_variant`))[0];
    return ok({variant:stored?.credit_variant||variant});
-  }
-  if(body.action === 'events') {
-   const uuid=/^[a-f0-9-]{36}$/i;
-   if(!Array.isArray(body.items)||body.items.length>50||body.items.some(x=>
-    !uuid.test(x.event_id)||!uuid.test(x.stream_id)||!Number.isSafeInteger(x.sequence)||x.sequence<1||
-    !Number.isFinite(x.elapsed_ms)||x.elapsed_ms<0||!Number.isFinite(Date.parse(x.client_at))||
-    !['brainstorm','rough','final'].includes(x.phase)||!['keydown','keyup','edit','focus','blur','selection','shortcut','chat_submit','chat_response_displayed','chat_response_copied','chat_attachment','chat_error','phase_open','checkpoint','visibility'].includes(x.type)||
-    !(x.phase==='brainstorm'?['quick_ideas','main_char','setting','conflict','resolution','plot','page']:['draft','chat','page']).includes(x.target)||!x.payload||typeof x.payload!=='object'||Array.isArray(x.payload)||JSON.stringify(x.payload).length>150000
-   ))return {status:400,data:{error:'Invalid interaction events'}};
-   if(body.items.length)await rows(env,'interaction_events?on_conflict=event_id',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=representation'},body:JSON.stringify(body.items.map(x=>({event_id:x.event_id,session_id:session.id,stream_id:x.stream_id,sequence:x.sequence,client_at:x.client_at,elapsed_ms:x.elapsed_ms,phase:x.phase,type:x.type,target:x.target,payload:x.payload,version:1})))});
-   return ok({saved:true});
   }
   if (session.finished_at) return body.action === 'finish' ? ok({saved:true,completionCode:session.test_session?null:env.PROLIFIC_COMPLETION_CODE}) : denied('This session is complete.');
   if (body.action === 'ban') {

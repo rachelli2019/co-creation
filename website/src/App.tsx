@@ -1,6 +1,6 @@
 import {startDeadlineClock} from './deadlineClock';
 import {useWritingLog,useTextFieldLog} from './useWritingLog';
-import {logInteraction,flushInteractions} from './interactionLog';
+import {logInteraction,flushInteractionsInBackground,startInteractionUploads} from './interactionLog';
 import {useSessionDraft, readDraft, writeDraft} from './useSessionDraft';
 import { previewBrainstorm, outlineText } from './previewBrainstorm';
 import React, { useEffect, useRef, useState } from "react";
@@ -92,7 +92,8 @@ let activeSessionId: string | null = null;
 let sessionRevoked = false;
 async function banParticipant(_prolificId: string) {
   banCaptures.forEach(capture => {try {capture();} catch {/* keep banning even if a capture fails */}});
-  await Promise.allSettled([flushSnapshots(), flushInteractions(activeSessionId)]);
+  flushInteractionsInBackground(activeSessionId);
+  await Promise.allSettled([flushSnapshots()]);
   sessionRevoked = true;
   snapshotBuffer.length = 0;
   await studyApi({action: 'ban'});
@@ -1003,7 +1004,8 @@ const AIChatPanel: React.FC<{
     } catch {
       const area = document.createElement('textarea');
       area.value = text; area.style.position = 'fixed'; area.style.opacity = '0';
-      document.body.appendChild(area); area.select(); document.execCommand('copy'); area.remove();
+      document.body.appendChild(area); area.select(); const copied=document.execCommand('copy'); area.remove();
+      if(!copied)return;
     }
     onCopyText(text, requestNumber);
     setCopied(index);
@@ -1160,7 +1162,7 @@ export const WritingStudy: React.FC<{
   async function saveRough(artifact: NonNullable<typeof rough>) {
     setSavingRough(true); setSaveError('');
     try {
-      if (!preview) await flushInteractions(sessionId);
+      if (!preview) flushInteractionsInBackground(sessionId);
       if (!preview) await studyApi({action: 'phase', sessionId, phase: 'rough'});
       await recallApi({action: 'save_record', kind: 'rough_draft', preview, sessionId, payload: {
         text: artifact.text, transcript: artifact.messages, completedAt: artifact.completedAt,
@@ -1425,15 +1427,17 @@ const EditorView: React.FC<{
       return;
     }
     // Call OpenAI API
-    if (!preview) logInteraction(sessionId,phase,'chat_submit','chat',{message,typed,attachmentCount:attachments.length});
+    if (!preview) logInteraction(sessionId,phase,'chat_submit','chat',{messageLength:message.length,typedLength:typed.length,attachmentCount:attachments.length});
     try {
       requestController.current = new AbortController();
       await studyApi({action: 'phase', sessionId, phase}, requestController.current.signal);
       const sentAt = performance.now();
+      const interactionId=crypto.randomUUID();
       let streamed = '', firstTokenMs: number | null = null;
       const data = await studyChatStream({action: 'chat', sessionId, phase, message}, delta => {
         if (firstTokenMs === null) firstTokenMs = Math.round(performance.now() - sentAt);
         const first = streamed === '';
+        if(first)requestAnimationFrame(()=>logInteraction(sessionId,phase,'chat_response_first_visible','chat',{interactionId}));
         streamed += delta;
         const content = streamed;
         setAiMessages(msgs => first ? [...msgs, {role: 'assistant', content}] : [...msgs.slice(0, -1), {...msgs[msgs.length - 1], content}]);
@@ -1443,7 +1447,7 @@ const EditorView: React.FC<{
       if (!data.content) return;
       const assistantMessage = data.content;
       const totalMs = Math.round(performance.now() - sentAt);
-      requestAnimationFrame(()=>logInteraction(sessionId,phase,'chat_response_displayed','chat',{requestNumber:data.requestNumber,content:assistantMessage,model:data.model,streamed:true,firstTokenMs,totalMs}));
+      requestAnimationFrame(()=>logInteraction(sessionId,phase,'chat_response_displayed','chat',{requestNumber:data.requestNumber,interactionId,model:data.model,streamed:true,firstTokenMs,totalMs}));
       
       setAiMessages(msgs => streamed ? [...msgs.slice(0, -1), { role:"assistant", content: assistantMessage, requestNumber:data.requestNumber }] : [...msgs, { role:"assistant", content: assistantMessage, requestNumber:data.requestNumber }]);
       
@@ -1735,7 +1739,7 @@ const EditorView: React.FC<{
               onSend={sendToAI} 
               attachments={chatAttachments}
               setAttachments={setChatAttachments}
-              onAttachment={(action, value) => logInteraction(sessionId, phase, 'chat_attachment', 'chat', {action, length: value.length, text: value})}
+              onAttachment={(action, value) => logInteraction(sessionId, phase, 'chat_attachment', 'chat', {action, length: value.length})}
               draft={chatDraft} 
               setDraft={setChatDraft} 
               isLoading={isAILoading}
@@ -1880,11 +1884,7 @@ const StudyApp: React.FC<{preview?: boolean; access?: AIAccess; startAt?: 1 | 4}
   // Keep retrying pending traces even after the editor unmounts for the survey.
   useEffect(() => {
     if (!sessionId || localPreview) return;
-    const retry = () => {void flushInteractions(sessionId).catch(() => {});};
-    retry();
-    const timer = setInterval(retry, 3000);
-    window.addEventListener('online', retry);
-    return () => {clearInterval(timer);window.removeEventListener('online', retry);};
+    return startInteractionUploads(sessionId);
   }, [sessionId, localPreview]);
 
   // Reattach to the saved generation after refresh, without making a duplicate model call.
@@ -2011,8 +2011,8 @@ const StudyApp: React.FC<{preview?: boolean; access?: AIAccess; startAt?: 1 | 4}
     }
     try {
       if (flushTimer) {clearTimeout(flushTimer); flushTimer = undefined;}
-      await flushInteractions(sessionId);
-      await flushSnapshots();
+      // Logs and snapshots are best-effort here: a slow or failing upload must not block finishing.
+      await Promise.race([Promise.allSettled([flushSnapshots()]), new Promise(resolve => setTimeout(resolve, 3000))]);
       const saved = await studyApi({action: 'finish', sessionId, attentionMeta});
       setCompletionCode(saved.completionCode);
 
