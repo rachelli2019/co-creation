@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { RECALL_PROMPT, RECALL_PROMPT_VERSION, RECALL_CATEGORIES, RECALL_FORMAT_INSTRUCTIONS, RECALL_DIFFICULTY, brainstormText } from './recall-prompt.mjs';
+import { RECALL_PROMPT, RECALL_PROMPT_VERSION, RECALL_CATEGORIES, RECALL_FORMAT_INSTRUCTIONS } from './recall-prompt.mjs';
 
 export const questionSchema = {
   type: 'object', additionalProperties: false, required: ['questions'], properties: {
@@ -27,9 +27,9 @@ export function validateQuestions(value) {
   return value.questions;
 }
 export const RECALL_MODEL = 'gpt-6.2-sol'; // Same model as the writing assistant; not overridable by env.
-export async function generateQuestions(story, env, fetchImpl = fetch, brainstorm = '') {
+export async function generateQuestions(story, env, fetchImpl = fetch) {
   if (!env.OPENAI_API_KEY) throw new Error('Recall generation is not configured');
-  const prompt = RECALL_PROMPT; // fixed in code (env RECALL_PROMPT is ignored so the brainstorm is always included)
+  const prompt = RECALL_PROMPT; // Fixed in code so every participant receives the preregistered prompt.
   if (!prompt.includes('[STORY]')) throw new Error('Recall prompt must contain [STORY]');
   const model = RECALL_MODEL;
   const response = await fetchImpl('https://api.openai.com/v1/chat/completions', {
@@ -37,15 +37,14 @@ export async function generateQuestions(story, env, fetchImpl = fetch, brainstor
     headers: {'Content-Type': 'application/json', Authorization: `Bearer ${env.OPENAI_API_KEY}`},
     body: JSON.stringify({model, store: false, reasoning_effort: 'low', messages: [
       {role: 'system', content: `${RECALL_FORMAT_INSTRUCTIONS}\nCategories: ${RECALL_CATEGORIES.join(', ')}`},
-      {role: 'user', content: prompt.replace(/\[(BRAINSTORM|STORY)\]/g, (_, key) => key === 'STORY' ? `<story>\n${story}\n</story>` : `<brainstorm>\n${brainstormText(brainstorm) || '(No brainstorm was written.)'}\n</brainstorm>`)},
+      {role: 'user', content: prompt.replace('[STORY]', () => `<story>\n${story}\n</story>`)},
     ], response_format: {type: 'json_schema', json_schema: {name: 'story_recall', strict: true, schema: questionSchema}}}),
   });
   if (!response.ok) throw new Error(`Recall provider returned ${response.status}`);
   const data = await response.json();
   const choice = data.choices?.[0];
   if (choice?.finish_reason !== 'stop' || choice.message?.refusal) throw new Error('Recall generation was incomplete or refused');
-  // Store each question's intended difficulty with it (never sent to participants).
-  const questions = validateQuestions(JSON.parse(choice.message.content)).map((q, i) => ({...q, difficulty: RECALL_DIFFICULTY[i]}));
+  const questions = validateQuestions(JSON.parse(choice.message.content));
   // Store the provider-reported model version (e.g. a dated snapshot) when available.
   return {questions, model: typeof data.model === 'string' && data.model ? data.model : model, prompt, promptVersion: RECALL_PROMPT_VERSION};
 }

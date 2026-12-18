@@ -100,16 +100,16 @@ async function runCondition(condition){ // in PROLIFIC mode the server assigns t
  const gen=c.call('/api/recall',{action:'generate',story:finalText});
  await c.call('/api/recall',{action:'save_record',kind:'survey',payload:{version:'24',creditVariant:'tampered',answers:{synthetic:true,credit:50},submittedAt:new Date().toISOString()}});
  let quiz,record;
- await step('quiz: real Sol generation with brainstorm prompt v2 and stored difficulty',async()=>{
+ await step('quiz: real Sol generation with original lab-pilot prompt v1',async()=>{
   quiz=await gen;assert.equal(quiz.questions.length,5);
   for(const q of quiz.questions){assert.equal(q.choices.length,5);assert.equal(q.choices[4],'None of the above');assert.equal(q.correctIndex,undefined);assert.equal(q.difficulty,undefined);}
   record=(await rows(`recall_generations?session_id=eq.${sid}&select=*`))[0];
-  assert.ok(record.model.startsWith(MODEL),record.model);assert.equal(record.promptVersion,'2');assert.equal(record.status,'ready');
-  assert.deepEqual(record.questions.map(q=>q.difficulty),['easy','easy','difficult','difficult','difficult']);
+  assert.ok(record.model.startsWith(MODEL),record.model);assert.equal(record.promptVersion,'1');assert.equal(record.status,'ready');
+  assert.ok(record.questions.every(q=>q.difficulty===undefined));
  });
- await step('quiz scoring with easy/difficult breakdown',async()=>{
+ await step('quiz scoring',async()=>{
   const s=await c.call('/api/recall',{action:'score',id:quiz.id,answers:record.questions.map(q=>q.correctIndex)});
-  assert.equal(s.score,5);assert.deepEqual(s.byDifficulty,{easy:{score:2,total:2},difficult:{score:3,total:3}});
+  assert.equal(s.score,5);assert.equal(s.byDifficulty,undefined);
  });
  await step('survey saved with server-assigned credit wording (client value ignored)',async()=>{const r=(await rows(`study_records?session_id=eq.${sid}&kind=eq.survey&select=payload`))[0];assert.equal(r.payload.creditVariant,variant);});
  await step('finish stores submission',async()=>{const f=await c.call('/api/study',{action:'finish',attentionMeta:{synthetic:true}});if(PROLIFIC)assert.ok(f.completionCode,'Prolific ending must show the completion code');const sub=await rows(`submissions?session_id=eq.${sid}&select=final_text`);assert.equal(sub.length,1);assert.equal(sub[0].final_text,finalText);});

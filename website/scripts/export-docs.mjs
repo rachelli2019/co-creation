@@ -31,8 +31,8 @@ User prompt (\`prompts/attribution-method/${step.user}\`):
 
 ${fenced(promptFile(step.user))}`; };
 const block = text => '```text\n' + text + '\n```';
-// The user message exactly as sent: placeholders filled with the labeled outline and the final story.
-const recallUser = RECALL_PROMPT.replace('[BRAINSTORM]', '<brainstorm>\n{participant outline, one line per filled field: Quick ideas / Main character / Setting / Conflict / Resolution / Plot}\n</brainstorm>').replace('[STORY]', '<story>\n{participant final story}\n</story>');
+// The user message exactly as sent, with the story placeholder filled.
+const recallUser = RECALL_PROMPT.replace('[STORY]', '<story>\n{participant final story}\n</story>');
 
 const doc = `# LLM prompts and models
 
