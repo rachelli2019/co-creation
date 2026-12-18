@@ -301,9 +301,12 @@ const InstructionsView: React.FC<{ meta: SessionMeta; sessionId?: string | null;
             <li>Be thoughtful and authentic in your responses!</li>
             <li><span className="font-bold">Stay on the session.</span> Keep this tab open until you finish. Refreshing this tab restores your progress, but does not pause the timers.</li>
             {meta.group.includes("SELF") ? (
-              <li><span className="font-bold">Do not use external AI tools</span> (e.g., Google, ChatGPT). We will be monitoring for prohibited AI usage using keystroke data, attention checks, and your final submission. <span className="font-bold text-red-500">If you are caught using AI, we will return your submission.</span></li>
+              <li><span className="font-bold text-red-500">Do not use external AI tools</span> (e.g., Google, ChatGPT). We will be monitoring for prohibited AI usage using keystroke data, attention checks, and your final submission. <span className="font-bold text-red-500">If you are caught using AI, we will return your submission.</span></li>
             ) : (
-              <li>You are provided with an in-app AI writing assistant to aid in your creative writing task. You are <span className="font-bold">required to use the AI writing assistant when prompted</span>. Please do not use any external AI tools.</li>
+              <li>
+                You are provided an in-app AI tool to aid in your creative writing task; in fact you are <span className="font-bold">required to use the AI tool when prompted.</span> However, oftentimes the AI tool will not achieve the quality you desire. We encourage you to use the AI tool as a stepping stone and as a helper, but <span className="font-bold">ultimately you are responsible for your own story.</span>
+                <span className="block mt-2 font-bold text-red-500">Please do not use external AI tools that we do not provide to you.</span>
+              </li>
             )}
           </ul>
         </div>
