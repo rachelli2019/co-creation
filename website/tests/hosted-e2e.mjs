@@ -98,7 +98,7 @@ async function runCondition(condition){ // in PROLIFIC mode the server assigns t
  let variant;
  await step('credit wording assigned once and stable',async()=>{variant=(await c.call('/api/study',{action:'credit_variant'})).variant;assert.ok(['unprimed','idea_primed'].includes(variant));assert.equal((await c.call('/api/study',{action:'credit_variant'})).variant,variant);});
  const gen=c.call('/api/recall',{action:'generate',story:finalText});
- await c.call('/api/recall',{action:'save_record',kind:'survey',payload:{version:'28',creditVariant:'tampered',answers:{synthetic:true,credit:50,idea_contribution:2,writing_contribution:3},submittedAt:new Date().toISOString()}});
+ await c.call('/api/recall',{action:'save_record',kind:'survey',payload:{version:'29',creditVariant:'tampered',answers:{synthetic:true,credit:50,idea_contribution:2,writing_contribution:3},submittedAt:new Date().toISOString()}});
  let quiz,record;
  await step('quiz: real Sol generation with brainstorm-avoidance prompt v3',async()=>{
   quiz=await gen;assert.equal(quiz.questions.length,5);

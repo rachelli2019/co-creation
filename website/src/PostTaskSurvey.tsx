@@ -17,8 +17,10 @@ export interface RecallSet {id: string; questions: RecallQuestion[]; simulated: 
 export type RecallState = {status: 'loading'} | {status: 'error'; message: string} | {status: 'ready'; data: RecallSet};
 export interface RecallScore {generationId: string; answers: number[]; correct: boolean[]; score: number; total: number; bonusCents: number; simulated: boolean}
 export interface PostTaskResponse {version: string; creditVariant: CreditVariant | null; answers: SurveyAnswers; recall: RecallScore | {status: 'skipped_preview'}; pageThrough: boolean; surveySubmittedAt: string | null; contributionsSubmittedAt: string | null; commitmentAttribution?: CommitmentAttribution; pageOrder: string[]; questionOrder: string[]}
-const SURVEY_VERSION = '28';
+const SURVEY_VERSION = '29';
 const CONTRIBUTION_DRAFT_VERSION = '25';
+// v29 only removes one item; the v28 page indices are unchanged.
+const PAGE_DRAFT_VERSION = '28';
 
 // Renders **bold** and *italic* in survey text.
 const emphasize = (text: string) => text.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/).map((part, i) =>
@@ -93,12 +95,12 @@ export default function PostTaskSurvey({hasAI, aiAccess, recall, preview, sessio
   // Retain submitted survey and quiz recovery keys.
   const versionedDraftKey = draftKey && `${draftKey}:v${CONTRIBUTION_DRAFT_VERSION}`;
   // Migrate both older layouts without discarding retained answers or recall scores.
-  const [page, setPage] = useSessionDraft(draftKey && `${draftKey}:v${SURVEY_VERSION}:page`, () =>
+  const [page, setPage] = useSessionDraft(draftKey && `${draftKey}:v${PAGE_DRAFT_VERSION}:page`, () =>
     migrateSurveyPageV27(readDraft(draftKey && `${draftKey}:v27:page`, migrateSurveyPageV26(readDraft(versionedDraftKey && `${versionedDraftKey}:page`, 0))), hasAI));
   useEffect(() => { window.scrollTo(0, 0); }, [page]);
   const [answers, setAnswers] = useSessionDraft<SurveyAnswers>(versionedDraftKey && `${versionedDraftKey}:answers`, {});
   // An unfinished older survey may contain retired question IDs; do not
-  // carry those answers into a new v28 submission.
+  // carry those answers into a submission using the current survey version.
   const submittedAnswers = Object.fromEntries(Object.entries(answers).filter(([id])=>questionOrder.includes(id)));
   const [contributionsSubmittedAt, setContributionsSubmittedAt] = useSessionDraft<string | null>(versionedDraftKey && `${versionedDraftKey}:contributionsSubmittedAt`, null);
   const [recallAnswers, setRecallAnswers] = useSessionDraft<Record<string, number>>(draftKey && `${draftKey}:quiz`, {});

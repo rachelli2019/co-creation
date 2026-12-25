@@ -35,9 +35,15 @@ test('v28 drops exactly the retired general AI familiarity/literacy IDs and migr
   const questionIds=surveyPages.flatMap(p=>ids(p.questions));
   for(const id of ['ai_familiarity','ai_literacy_1','ai_literacy_2','ai_literacy_3','ai_literacy_6'])assert.ok(!questionIds.includes(id));
   assert.ok(questionIds.includes('ai_writing_familiarity'));
-  assert.equal(questionIds.length,22);
+  assert.equal(questionIds.length,21);
   assert.deepEqual(Array.from({length:9},(_,page)=>migrateSurveyPageV27(page,true)),[0,1,2,3,4,5,5,6,7]);
   assert.deepEqual(Array.from({length:8},(_,page)=>migrateSurveyPageV27(page,false)),[0,1,2,3,4,4,5,6]);
+});
+
+test('v29 removes writing course/workshop history but keeps comfort and experience frequency',()=>{
+  const creative=surveyPages.find(p=>p.id==='creative_writing');
+  assert.deepEqual(ids(creative.questions),['creative_writing_comfort','creative_writing_experience_frequency']);
+  assert.ok(!surveyPages.flatMap(p=>ids(p.questions)).includes('creative_writing_courses'));
 });
 
 test('the credit page is a separate one-way boundary and old saved positions migrate', () => {

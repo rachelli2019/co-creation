@@ -53,7 +53,6 @@ export const surveyPages: SurveyPage[] = [
         "I've written creatively occasionally over months or years.",
         "I've written creatively regularly over a long period of time.",
       ]},
-    {id: 'creative_writing_courses', kind: 'choice', choiceLayout: 'vertical', text: 'Have you ever taken a creative writing course or workshop?', choices: ['No', 'Yes, one', 'Yes, two or more']},
   ]},
 ];
 

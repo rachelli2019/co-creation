@@ -137,6 +137,10 @@ Storage: The complete extraction and sampled commitment IDs are stored under \`r
 
 ## Revision history (researcher-facing; not shown to participants)
 
+### Version 29 — remove creative writing course/workshop history
+
+Removed \`creative_writing_courses\` (“Have you ever taken a creative writing course or workshop?”; options: No / Yes, one / Yes, two or more). This reduces redundancy with creative writing experience frequency. Retained \`creative_writing_comfort\` and \`creative_writing_experience_frequency\`. The page remains in the same position; older submitted surveys retain their original responses, and new v29 submissions omit this item.
+
 ### Version 28 — reduce survey length
 
 Removed the general AI familiarity question and the entire general AI literacy block to reduce participant burden and retain the more task-relevant, writing-specific familiarity measure. Five items were removed from v27:

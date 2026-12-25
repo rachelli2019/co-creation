@@ -1,4 +1,4 @@
-# Post-task survey (version 28)
+# Post-task survey (version 29)
 
 Pages appear in this fixed order; every question on a page must be answered to continue. The two contribution questions on page 1 appear in a randomized order (50/50 per participant, stable across reloads and independent of credit wording), with response options in the order shown below. Page 2 contains only the randomized general credit question, before familiarity and strategy questions. After submitting each of the first two pages, participants cannot return to it. The full survey record includes both raw responses, the question order, and the page-1 submission timestamp. Questions marked *AI conditions only* are not shown to participants without an AI writing assistant. The five-question recall quiz follows the survey, and the idea attribution questions follow the submitted recall quiz.
 
@@ -106,9 +106,6 @@ Instructions shown: Please answer the following questions about your creative wr
   - How much experience do you have with creative writing outside of required elementary, middle, or high school assignments?
   - Note shown: Creative writing includes fiction, short stories, poetry, scripts, and other original creative works. You may include writing for personal enjoyment, university courses, or publication.
   - Response: "I have no experience with creative writing." / "I've tried creative writing once or twice." / "I've done creative writing a few times." / "I've written creatively occasionally over months or years." / "I've written creatively regularly over a long period of time."
-- **`creative_writing_courses`**
-  - Have you ever taken a creative writing course or workshop?
-  - Response: "No" / "Yes, one" / "Yes, two or more"
 
 ## After the survey: Recall quiz
 
@@ -142,6 +139,10 @@ If extraction fails, times out, or returns no commitments, the participant can f
 Storage: The complete extraction and sampled commitment IDs are stored under `recall_generations.commitment_extraction`. The participant's responses with commitment IDs, presentation order, sampling policy, status, and submission timestamp are stored under `recall_generations.commitment_attribution` and copied into `submissions.survey_responses.commitmentAttribution`. Use the stored extraction for the offline attribution DAG.
 
 ## Revision history (researcher-facing; not shown to participants)
+
+### Version 29 — remove creative writing course/workshop history
+
+Removed `creative_writing_courses` (“Have you ever taken a creative writing course or workshop?”; options: No / Yes, one / Yes, two or more). This reduces redundancy with creative writing experience frequency. Retained `creative_writing_comfort` and `creative_writing_experience_frequency`. The page remains in the same position; older submitted surveys retain their original responses, and new v29 submissions omit this item.
 
 ### Version 28 — reduce survey length
 
