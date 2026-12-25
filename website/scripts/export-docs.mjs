@@ -101,7 +101,7 @@ const question = q => {
 };
 const surveyDoc = `# Post-task survey (version ${surveyVersion})
 
-Pages appear in this fixed order; every question on a page must be answered to continue. The two contribution questions on page 1 appear in a randomized order (50/50 per participant, stable across reloads and independent of credit wording), with response options in the order shown below. After submitting page 1, participants cannot return to it. The full survey record includes both raw responses, the question order, and the page-1 submission timestamp. Questions marked *AI conditions only* are not shown to participants without an AI writing assistant. The five-question recall quiz follows the survey, and the idea attribution questions follow the submitted recall quiz.
+Pages appear in this fixed order; every question on a page must be answered to continue. The two contribution questions on page 1 appear in a randomized order (50/50 per participant, stable across reloads and independent of credit wording), with response options in the order shown below. Page 2 contains only the randomized general credit question, before familiarity and strategy questions. After submitting each of the first two pages, participants cannot return to it. The full survey record includes both raw responses, the question order, and the page-1 submission timestamp. Questions marked *AI conditions only* are not shown to participants without an AI writing assistant. The five-question recall quiz follows the survey, and the idea attribution questions follow the submitted recall quiz.
 
 ${surveyPages.map((page, i) => [
   `## Page ${i + 1}: ${page.title} (\`${page.id}\`)`,
@@ -134,6 +134,28 @@ ${COMMITMENT_OPTIONS.map(o=>`- ${o.text} (\`${o.id}\`)`).join('\n')}
 If extraction fails, times out, or returns no commitments, the participant can finish with an explicit unavailable record rather than lose their recall bonus.
 
 Storage: The complete extraction and sampled commitment IDs are stored under \`recall_generations.commitment_extraction\`. The participant's responses with commitment IDs, presentation order, sampling policy, status, and submission timestamp are stored under \`recall_generations.commitment_attribution\` and copied into \`submissions.survey_responses.commitmentAttribution\`. Use the stored extraction for the offline attribution DAG.
+
+## Revision history (researcher-facing; not shown to participants)
+
+### Version 28 — reduce survey length
+
+Removed the general AI familiarity question and the entire general AI literacy block to reduce participant burden and retain the more task-relevant, writing-specific familiarity measure. Five items were removed from v27:
+
+| Retired response ID | Previous question wording |
+| --- | --- |
+| \`ai_familiarity\` | How familiar are you with using AI for general tasks? |
+| \`ai_literacy_1\` | Use AI to improve your productivity. |
+| \`ai_literacy_2\` | Direct the AI so that you obtain the output that you seek. |
+| \`ai_literacy_3\` | Build upon and complement the AI’s output. |
+| \`ai_literacy_6\` | Use AI to improve the quality of your decisions or work. |
+
+The four literacy items previously shared the prompt “How would you rate your ability to do the following when using **AI for general tasks**?” and the 1–5 scale from Very poor to Excellent. The general familiarity item used a 1–5 scale from Not at all familiar to Extremely familiar. No replacement items were added.
+
+Retained: writing-specific AI familiarity (\`ai_writing_familiarity\`), AI usage strategy, metacognition, trust, AI attitudes, creative writing experience, credit, recall, and idea attribution. Earlier submitted surveys retain their original responses and version. New v28 submissions omit the retired fields, including when resuming an older unfinished survey.
+
+### Version 27 — isolate general credit
+
+Moved the general credit question to its own page immediately after the two contribution questions. Both pages are locked after submission. Credit wording randomization, response scale, and bonus remain unchanged.
 `;
 const files = [[out, doc], [surveyOut, surveyDoc]];
 if (process.argv.includes('--check')) {

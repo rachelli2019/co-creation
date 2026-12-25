@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {orderSurveyPages} from '../src/surveyOrder.ts';
+import {orderSurveyPages, migrateSurveyPageV26, migrateSurveyPageV27, canReturnToPreviousSurveyPage} from '../src/surveyOrder.ts';
 import {surveyPages} from '../src/surveyQuestions.ts';
 
 const ids = pages => pages.map(p => p.id);
 const contributionIDs = ['idea_contribution', 'writing_contribution'];
-const expectedPages = ['contributions', 'experience', 'trust', 'metacognition', 'ai_literacy', 'attitudes', 'creative_writing'];
+const expectedPages = ['contributions', 'credit', 'experience', 'trust', 'metacognition', 'attitudes', 'creative_writing'];
 
 test('the two contribution questions precede the credit question, in a stable randomized order', () => {
   assert.deepEqual(ids(surveyPages), expectedPages);
@@ -27,7 +27,23 @@ test('the two contribution questions precede the credit question, in a stable ra
     const session = randomUUID();
     assert.deepEqual(orderSurveyPages(surveyPages, session), orderSurveyPages(surveyPages, session));
   }
-  assert.ok(surveyPages[1].questions.some(q => q.id === 'credit'));
+  assert.deepEqual(ids(surveyPages[1].questions), ['credit']);
+  assert.deepEqual(ids(surveyPages[2].questions), ['ai_writing_familiarity', 'ai_strategy']);
+});
+
+test('v28 drops exactly the retired general AI familiarity/literacy IDs and migrates old literacy-page positions',()=>{
+  const questionIds=surveyPages.flatMap(p=>ids(p.questions));
+  for(const id of ['ai_familiarity','ai_literacy_1','ai_literacy_2','ai_literacy_3','ai_literacy_6'])assert.ok(!questionIds.includes(id));
+  assert.ok(questionIds.includes('ai_writing_familiarity'));
+  assert.equal(questionIds.length,22);
+  assert.deepEqual(Array.from({length:9},(_,page)=>migrateSurveyPageV27(page,true)),[0,1,2,3,4,5,5,6,7]);
+  assert.deepEqual(Array.from({length:8},(_,page)=>migrateSurveyPageV27(page,false)),[0,1,2,3,4,4,5,6]);
+});
+
+test('the credit page is a separate one-way boundary and old saved positions migrate', () => {
+  for (let oldPage=0; oldPage<=7; oldPage++) assert.equal(migrateSurveyPageV26(oldPage),oldPage<2?oldPage:oldPage+1);
+  for (let page=0; page<=2; page++) assert.equal(canReturnToPreviousSurveyPage(page),false);
+  assert.equal(canReturnToPreviousSurveyPage(3),true);
 });
 
 test('both contribution scales have the requested wording and fixed high-to-low human response order', () => {

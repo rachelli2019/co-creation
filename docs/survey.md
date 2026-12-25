@@ -1,6 +1,6 @@
-# Post-task survey (version 26)
+# Post-task survey (version 28)
 
-Pages appear in this fixed order; every question on a page must be answered to continue. The two contribution questions on page 1 appear in a randomized order (50/50 per participant, stable across reloads and independent of credit wording), with response options in the order shown below. After submitting page 1, participants cannot return to it. The full survey record includes both raw responses, the question order, and the page-1 submission timestamp. Questions marked *AI conditions only* are not shown to participants without an AI writing assistant. The five-question recall quiz follows the survey, and the idea attribution questions follow the submitted recall quiz.
+Pages appear in this fixed order; every question on a page must be answered to continue. The two contribution questions on page 1 appear in a randomized order (50/50 per participant, stable across reloads and independent of credit wording), with response options in the order shown below. Page 2 contains only the randomized general credit question, before familiarity and strategy questions. After submitting each of the first two pages, participants cannot return to it. The full survey record includes both raw responses, the question order, and the page-1 submission timestamp. Questions marked *AI conditions only* are not shown to participants without an AI writing assistant. The five-question recall quiz follows the survey, and the idea attribution questions follow the submitted recall quiz.
 
 ## Page 1: Your contributions to the final story (`contributions`)
 
@@ -13,20 +13,10 @@ Instructions shown: Please answer the following questions about your experience.
   - How much of the writing of your final story did you do yourself?
   - Response: 1–5: 1 = All of it, 2 = Most of it, 3 = About half of it, 4 = A little of it, 5 = None of it
 
-## Page 2: Your experience and approach (`experience`)
+## Page 2: General credit (`credit`)
 
 Instructions shown: Please answer the following questions about your experience.
 
-- **`ai_familiarity`**
-  - How familiar are you with using AI for general tasks?
-  - Response: 1–5: 1 = Not at all familiar, 2 = Slightly familiar, 3 = Somewhat familiar, 4 = Very familiar, 5 = Extremely familiar
-- **`ai_writing_familiarity`**
-  - How familiar are you with using AI writing assistants for writing (creative or otherwise)?
-  - Response: 1–5: 1 = Not at all familiar, 2 = Slightly familiar, 3 = Somewhat familiar, 4 = Very familiar, 5 = Extremely familiar
-- **`ai_strategy`** *(AI conditions only)*
-  - What was your strategy in using the AI writing assistant to complete your writing task?
-  - In the CONTINUOUS and CONTINUOUS-RANDOM conditions this is asked twice, once per draft: "What was your strategy in using the AI writing assistant during the rough draft section?" (`ai_strategy_rough`) and "...during the final draft section?" (`ai_strategy_final`). In EARLY / LATE it is asked once for the draft with AI.
-  - Response: Free text
 - **`credit`**
   - Unprimed (random half): How much credit do you think you deserve for the final short story?
   - Idea-primed (random half): How much credit do you think you deserve for the final short story? When answering, think about the specific **ideas** that can be attributed to you.
@@ -34,7 +24,19 @@ Instructions shown: Please answer the following questions about your experience.
   - Also shown: Bonus: Independent reviewers will evaluate your story and conversation with the AI writing assistant. You can earn up to $1 based on how closely your answer matches their average rating. The closer the match, the higher your bonus.
   - Response: 0–100 (0 = you deserve none of the credit, 50 = equal credit, 100 = you deserve all the credit)
 
-## Page 3: Outcomes and AI writing assistant (`trust`)
+## Page 3: Your experience and approach (`experience`)
+
+Instructions shown: Please answer the following questions about your experience.
+
+- **`ai_writing_familiarity`**
+  - How familiar are you with using AI writing assistants for writing (creative or otherwise)?
+  - Response: 1–5: 1 = Not at all familiar, 2 = Slightly familiar, 3 = Somewhat familiar, 4 = Very familiar, 5 = Extremely familiar
+- **`ai_strategy`** *(AI conditions only)*
+  - What was your strategy in using the AI writing assistant to complete your writing task?
+  - In the CONTINUOUS and CONTINUOUS-RANDOM conditions this is asked twice, once per draft: "What was your strategy in using the AI writing assistant during the rough draft section?" (`ai_strategy_rough`) and "...during the final draft section?" (`ai_strategy_final`). In EARLY / LATE it is asked once for the draft with AI.
+  - Response: Free text
+
+## Page 4: Outcomes and AI writing assistant (`trust`)
 
 Instructions shown (AI conditions): For these questions, think about your experience using the writing assistant in this task. How much do you agree with each statement?
 
@@ -56,7 +58,7 @@ Instructions shown (no AI): How much do you agree with each statement?
   - I would be willing to let the AI writing assistant have complete control over my short story.
   - Response: 1–5: 1 = Strongly disagree, 2 = Disagree, 3 = Neither agree nor disagree, 4 = Agree, 5 = Strongly agree
 
-## Page 4: AI metacognition (`metacognition`)
+## Page 5: AI metacognition (`metacognition`)
 
 Instructions shown: For these questions, think about your experience using the writing assistant in this task. How much do you agree with each statement?
 
@@ -78,23 +80,6 @@ Instructions shown: For these questions, think about your experience using the w
 - **`caim_m2`** *(AI conditions only)*
   - When working with the AI writing assistant, I check task goals every now and then to make sure we’re on track.
   - Response: 1–5: 1 = Strongly disagree, 2 = Disagree, 3 = Neither agree nor disagree, 4 = Agree, 5 = Strongly agree
-
-## Page 5: Your ability to work with AI in general (`ai_literacy`)
-
-Instructions shown: How would you rate your ability to do the following when using **AI for general tasks**?
-
-- **`ai_literacy_1`**
-  - Use AI to improve your productivity.
-  - Response: 1–5: 1 = Very poor, 2 = Poor, 3 = Average, 4 = Good, 5 = Excellent
-- **`ai_literacy_2`**
-  - Direct the AI so that you obtain the output that you seek.
-  - Response: 1–5: 1 = Very poor, 2 = Poor, 3 = Average, 4 = Good, 5 = Excellent
-- **`ai_literacy_3`**
-  - Build upon and complement the AI’s output.
-  - Response: 1–5: 1 = Very poor, 2 = Poor, 3 = Average, 4 = Good, 5 = Excellent
-- **`ai_literacy_6`**
-  - Use AI to improve the quality of your decisions or work.
-  - Response: 1–5: 1 = Very poor, 2 = Poor, 3 = Average, 4 = Good, 5 = Excellent
 
 ## Page 6: AI attitudes (`attitudes`)
 
@@ -155,3 +140,25 @@ Each question displays: In your final story: [extracted commitment]
 If extraction fails, times out, or returns no commitments, the participant can finish with an explicit unavailable record rather than lose their recall bonus.
 
 Storage: The complete extraction and sampled commitment IDs are stored under `recall_generations.commitment_extraction`. The participant's responses with commitment IDs, presentation order, sampling policy, status, and submission timestamp are stored under `recall_generations.commitment_attribution` and copied into `submissions.survey_responses.commitmentAttribution`. Use the stored extraction for the offline attribution DAG.
+
+## Revision history (researcher-facing; not shown to participants)
+
+### Version 28 — reduce survey length
+
+Removed the general AI familiarity question and the entire general AI literacy block to reduce participant burden and retain the more task-relevant, writing-specific familiarity measure. Five items were removed from v27:
+
+| Retired response ID | Previous question wording |
+| --- | --- |
+| `ai_familiarity` | How familiar are you with using AI for general tasks? |
+| `ai_literacy_1` | Use AI to improve your productivity. |
+| `ai_literacy_2` | Direct the AI so that you obtain the output that you seek. |
+| `ai_literacy_3` | Build upon and complement the AI’s output. |
+| `ai_literacy_6` | Use AI to improve the quality of your decisions or work. |
+
+The four literacy items previously shared the prompt “How would you rate your ability to do the following when using **AI for general tasks**?” and the 1–5 scale from Very poor to Excellent. The general familiarity item used a 1–5 scale from Not at all familiar to Extremely familiar. No replacement items were added.
+
+Retained: writing-specific AI familiarity (`ai_writing_familiarity`), AI usage strategy, metacognition, trust, AI attitudes, creative writing experience, credit, recall, and idea attribution. Earlier submitted surveys retain their original responses and version. New v28 submissions omit the retired fields, including when resuming an older unfinished survey.
+
+### Version 27 — isolate general credit
+
+Moved the general credit question to its own page immediately after the two contribution questions. Both pages are locked after submission. Credit wording randomization, response scale, and bonus remain unchanged.

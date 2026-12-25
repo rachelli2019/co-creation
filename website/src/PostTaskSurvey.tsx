@@ -1,4 +1,4 @@
-import {useSessionDraft} from './useSessionDraft';
+import {readDraft, useSessionDraft} from './useSessionDraft';
 import CommitmentAttributionSurvey from './CommitmentAttributionSurvey';
 import type {CommitmentAttribution} from './commitmentQuestions';
 import { useEffect, useState } from 'react';
@@ -6,7 +6,7 @@ import { recallApi } from './recallApi';
 import { surveyPages, CREDIT_TEXT } from './surveyQuestions';
 import type { CreditVariant } from './surveyQuestions';
 import { studyApi } from './studyApi';
-import { orderSurveyPages } from './surveyOrder';
+import { orderSurveyPages, migrateSurveyPageV26, migrateSurveyPageV27, canReturnToPreviousSurveyPage } from './surveyOrder';
 import type { SurveyQuestion } from './surveyQuestions';
 import { usePageThrough } from './previewMode';
 import type { AIAccess } from './writingConfig';
@@ -17,7 +17,7 @@ export interface RecallSet {id: string; questions: RecallQuestion[]; simulated: 
 export type RecallState = {status: 'loading'} | {status: 'error'; message: string} | {status: 'ready'; data: RecallSet};
 export interface RecallScore {generationId: string; answers: number[]; correct: boolean[]; score: number; total: number; bonusCents: number; simulated: boolean}
 export interface PostTaskResponse {version: string; creditVariant: CreditVariant | null; answers: SurveyAnswers; recall: RecallScore | {status: 'skipped_preview'}; pageThrough: boolean; surveySubmittedAt: string | null; contributionsSubmittedAt: string | null; commitmentAttribution?: CommitmentAttribution; pageOrder: string[]; questionOrder: string[]}
-const SURVEY_VERSION = '26';
+const SURVEY_VERSION = '28';
 const CONTRIBUTION_DRAFT_VERSION = '25';
 
 // Renders **bold** and *italic* in survey text.
@@ -92,9 +92,14 @@ export default function PostTaskSurvey({hasAI, aiAccess, recall, preview, sessio
   // Do not restore a pre-v25 unsent page index or credit response after inserting a page.
   // Retain submitted survey and quiz recovery keys.
   const versionedDraftKey = draftKey && `${draftKey}:v${CONTRIBUTION_DRAFT_VERSION}`;
-  const [page, setPage] = useSessionDraft(versionedDraftKey && `${versionedDraftKey}:page`, 0);
+  // Migrate both older layouts without discarding retained answers or recall scores.
+  const [page, setPage] = useSessionDraft(draftKey && `${draftKey}:v${SURVEY_VERSION}:page`, () =>
+    migrateSurveyPageV27(readDraft(draftKey && `${draftKey}:v27:page`, migrateSurveyPageV26(readDraft(versionedDraftKey && `${versionedDraftKey}:page`, 0))), hasAI));
   useEffect(() => { window.scrollTo(0, 0); }, [page]);
   const [answers, setAnswers] = useSessionDraft<SurveyAnswers>(versionedDraftKey && `${versionedDraftKey}:answers`, {});
+  // An unfinished older survey may contain retired question IDs; do not
+  // carry those answers into a new v28 submission.
+  const submittedAnswers = Object.fromEntries(Object.entries(answers).filter(([id])=>questionOrder.includes(id)));
   const [contributionsSubmittedAt, setContributionsSubmittedAt] = useSessionDraft<string | null>(versionedDraftKey && `${versionedDraftKey}:contributionsSubmittedAt`, null);
   const [recallAnswers, setRecallAnswers] = useSessionDraft<Record<string, number>>(draftKey && `${draftKey}:quiz`, {});
   const [quizScore, setQuizScore] = useSessionDraft<RecallScore | null>(draftKey && `${draftKey}:quizScore`, null);
@@ -132,19 +137,19 @@ export default function PostTaskSurvey({hasAI, aiAccess, recall, preview, sessio
     try {
       if (!isRecall) {
         const submittedAt = new Date().toISOString();
-        await recallApi({action: 'save_record', kind: 'survey', preview, sessionId, payload: {version: SURVEY_VERSION, creditVariant, pageOrder, questionOrder, answers, contributionsSubmittedAt, submittedAt, pageThrough: skip}});
+        await recallApi({action: 'save_record', kind: 'survey', preview, sessionId, payload: {version: SURVEY_VERSION, creditVariant, pageOrder, questionOrder, answers: submittedAnswers, contributionsSubmittedAt, submittedAt, pageThrough: skip}});
         setSurveySubmittedAt(submittedAt);
         setPage(pages.length);
         return;
       }
       const scored = skip && !valid ? {status: 'skipped_preview' as const} : await recallApi({action: 'score', preview, sessionId, id: recall.status === 'ready' ? recall.data.id : '', answers: recall.status === 'ready' ? recall.data.questions.map(q => recallAnswers[q.id]) : []}) as RecallScore;
       if ('generationId' in scored) {setQuizScore(scored); return;}
-      await onSubmit({version: SURVEY_VERSION, creditVariant, pageOrder, questionOrder, answers, contributionsSubmittedAt, recall: scored, pageThrough: skip, surveySubmittedAt});
+      await onSubmit({version: SURVEY_VERSION, creditVariant, pageOrder, questionOrder, answers: submittedAnswers, contributionsSubmittedAt, recall: scored, pageThrough: skip, surveySubmittedAt});
     } catch (e) {setError(e instanceof Error ? e.message : 'Unable to save. Please try again.');}
     finally {setSaving(false);}
   }
   // The saved score is the only route into idea attribution; the recall quiz is no longer shown.
-  if (isRecall && savedScore) return <CommitmentAttributionSurvey sessionId={sessionId} generationId={savedScore.generationId} preview={preview} onSubmit={commitmentAttribution => onSubmit({version:SURVEY_VERSION, creditVariant, pageOrder, questionOrder, answers, contributionsSubmittedAt, recall:savedScore, commitmentAttribution, pageThrough:skip, surveySubmittedAt})}/>;
+  if (isRecall && savedScore) return <CommitmentAttributionSurvey sessionId={sessionId} generationId={savedScore.generationId} preview={preview} onSubmit={commitmentAttribution => onSubmit({version:SURVEY_VERSION, creditVariant, pageOrder, questionOrder, answers:submittedAnswers, contributionsSubmittedAt, recall:savedScore, commitmentAttribution, pageThrough:skip, surveySubmittedAt})}/>;
   return <div className="min-h-screen bg-gray-50 py-8 px-4"><main className="max-w-3xl mx-auto bg-white rounded-2xl p-6 sm:p-8 shadow">
     {!isRecall && <p className="text-sm text-gray-500 mb-2">Page {page + 1} of {pages.length}</p>}
     <h1 className="text-2xl font-semibold mb-3">{isRecall ? 'Quiz' : 'Survey'}</h1>
@@ -164,8 +169,8 @@ export default function PostTaskSurvey({hasAI, aiAccess, recall, preview, sessio
     </div>
     {error && <p role="alert" className="text-red-700 mt-6">{error}</p>}
     <div className="flex justify-between items-center mt-8 gap-4">
-      <button hidden={isRecall} disabled={page <= 1 || saving} className="border rounded-lg px-4 py-2 disabled:opacity-40" onClick={() => setPage(p => p - 1)}>Back</button>
-      <button disabled={!canContinue || saving} className="bg-black text-white rounded-lg px-5 py-2 disabled:bg-gray-300" onClick={next}>{saving ? 'Saving…' : isRecall ? 'Submit quiz' : current.id === 'contributions' ? 'Submit answers' : page === pages.length - 1 ? 'Submit survey' : 'Continue'}</button>
+      <button hidden={isRecall} disabled={!canReturnToPreviousSurveyPage(page) || saving} className="border rounded-lg px-4 py-2 disabled:opacity-40" onClick={() => setPage(p => p - 1)}>Back</button>
+      <button disabled={!canContinue || saving} className="bg-black text-white rounded-lg px-5 py-2 disabled:bg-gray-300" onClick={next}>{saving ? 'Saving…' : isRecall ? 'Submit quiz' : current.id === 'contributions' ? 'Submit answers' : current.id === 'credit' ? 'Submit answer' : page === pages.length - 1 ? 'Submit survey' : 'Continue'}</button>
     </div>
     {!canContinue && <p className="text-sm text-gray-500 mt-3">Please answer every question on this page to continue.</p>}
   </main></div>;
