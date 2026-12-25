@@ -242,8 +242,14 @@ export async function studyRequest(body, {env=process.env,cookie='',secure=true,
    const survey=(await rows(env,`study_records?session_id=eq.${session.id}&kind=eq.survey&select=payload`))[0];
    const rough=(await rows(env,`study_records?session_id=eq.${session.id}&kind=eq.rough_draft&select=payload,created_at`))[0];
    if((!quiz?.responses && !(session.data_kind === 'preview' && quiz?.story))||!survey||!rough) return denied('Please submit the survey and quiz first.');
+   let commitmentAttribution;
+   if (Number(survey.payload.version)>=26 && (quiz.responses || session.data_kind !== 'preview')) {
+    const attribution=(await rows(env,`recall_generations?session_id=eq.${session.id}&select=commitment_attribution`))[0]?.commitment_attribution;
+    if (!attribution) return denied('Please submit the final idea questions first.');
+    commitmentAttribution=attribution;
+   }
    const chat=await rows(env,`ai_requests?session_id=eq.${session.id}&order=request_number.asc&select=prompt,response`);
-   const payload={session_id:session.id,brainstorm_text:rough.payload.brainstorm||'',final_text:quiz.story,word_count:quiz.story.trim().split(/\s+/).length,attention_meta:body.attentionMeta||{},survey_responses:{...survey.payload,quiz:quiz.responses || {status:'skipped_preview'}},ai_transcript:chat.flatMap(x=>[{role:'user',content:x.prompt},...(x.response?[{role:'assistant',content:x.response}]:[])])};
+   const payload={session_id:session.id,brainstorm_text:rough.payload.brainstorm||'',final_text:quiz.story,word_count:quiz.story.trim().split(/\s+/).length,attention_meta:body.attentionMeta||{},survey_responses:{...survey.payload,quiz:quiz.responses || {status:'skipped_preview'},...(commitmentAttribution?{commitmentAttribution}:{})},ai_transcript:chat.flatMap(x=>[{role:'user',content:x.prompt},...(x.response?[{role:'assistant',content:x.response}]:[])])};
    await rows(env,'submissions?on_conflict=session_id',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=representation'},body:JSON.stringify(payload)});
    await rows(env,`sessions?id=eq.${session.id}&finished_at=is.null`,{method:'PATCH',body:JSON.stringify({finished_at:new Date().toISOString(),section_seconds:sectionSeconds(session,rough)})});
    return ok({saved:true,completionCode:session.test_session && env.STUDY_MODE !== 'prolific' ? null : env.PROLIFIC_COMPLETION_CODE});

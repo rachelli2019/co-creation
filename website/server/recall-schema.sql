@@ -10,6 +10,8 @@ create table public.recall_generations (
   prompt text,
   "promptVersion" text,
   responses jsonb,
+  commitment_extraction jsonb,
+  commitment_attribution jsonb,
   created_at timestamptz not null default now()
 );
 alter table public.recall_generations enable row level security;

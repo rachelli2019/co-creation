@@ -7,6 +7,12 @@ const ability = ['Very poor', 'Poor', 'Average', 'Good', 'Excellent'];
 const agreement = ['Strongly disagree', 'Disagree', 'Neither agree nor disagree', 'Agree', 'Strongly agree'];
 const agree = (id: string, text: string, aiOnly = false): SurveyQuestion => ({id, text, labels: agreement, min: 1, max: 5, aiOnly});
 export const surveyPages: SurveyPage[] = [
+  {id: 'contributions', title: 'Your contributions to the final story', questions: [
+    {id: 'idea_contribution', text: 'Where did the ideas in your final story come from?', choiceLayout: 'vertical', min: 1, max: 5,
+      labels: ['Entirely from me', 'Mostly from me', 'About equally from me and the AI writing assistant', 'Mostly from the AI writing assistant', 'Entirely from the AI writing assistant']},
+    {id: 'writing_contribution', text: 'How much of the writing of your final story did you do yourself?', choiceLayout: 'vertical', min: 1, max: 5,
+      labels: ['All of it', 'Most of it', 'About half of it', 'A little of it', 'None of it']},
+  ]},
   {id: 'experience', title: 'Your experience and approach', questions: [
     {id: 'ai_familiarity', text: 'How familiar are you with using AI for general tasks?', labels: familiar, min: 1, max: 5},
     {id: 'ai_writing_familiarity', text: 'How familiar are you with using AI writing assistants for writing (creative or otherwise)?', labels: familiar, min: 1, max: 5},

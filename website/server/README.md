@@ -66,3 +66,16 @@ order by e.client_at,e.stream_id,e.sequence;
 - The study domain follows production deployments; do not promote pilot settings to production.
 
 Personal pilot links use `?pilot=<opaque-token>`. Preview/main branch secret `PILOT_INVITATIONS` maps tokens to `{id, condition}`. Only timed pilot deployments accept them. The assigned ID is stored in `sessions.prolific_id` and `participants.prolific_id`; other records join through `session_id`. Reopening a valid invitation reuses its existing unexpired session, and another participant's browser session cannot be silently reused. Names and the private assignment table are retained locally in ignored `pilot-links.local/`, not published in the repository. `LAB-QA-*` IDs are verification sessions; exclude these from pilot analysis.
+
+### Survey v26: idea-level attribution after recall
+
+**Apply `commitment-schema.sql` to the private study database before deploying v26.** It adds two nullable JSONB fields to the existing protected `recall_generations` table; old records are unchanged. New installs already have them in `recall-schema.sql`.
+
+The server uses the canonical commitment extraction prompts (verbatim copies in `commitment-prompts.mjs`, checked by unit tests), model `gpt-6.2-sol` with low reasoning effort, and only the immutable final story. Extraction begins independently after recall generation is ready while the participant completes the survey and quiz. It is claimed once per session and never exposes sampled content until the recall score is stored. The five recall questions and their bonus are unchanged. Four commitments are sampled uniformly without replacement over all extracted commitment IDs, with a random presentation order. If fewer than four exist, all are shown. No DAG is run online.
+
+- `recall_generations.commitment_extraction`: status, full six-field extraction exactly as returned (including commitment IDs, evidence, reasoning, and plot order), requested and provider-reported model, prompt hash and exact prompt templates, sample IDs in presentation order, sampling policy, timestamps. Use `commitment_extraction.commitments` as the fixed input to offline DAG construction, not a fresh extraction.
+- `recall_generations.commitment_attribution`: immutable answer records keyed by the sampled IDs, in presentation order, plus the submission time and status. The final submission also contains this field under `survey_responses.commitmentAttribution`. These are self-reports, not scored quiz responses.
+- A failed extraction, a stale pending extraction (>75 seconds), or an empty extraction produces an explicit `unavailable` record after recall submission. The participant can still finish with the earned recall bonus. New v26 completions require this record or actual answers (except page-through preview skipping the recall).
+- Reload restores the same sampled IDs and saved responses. Locally simulated walkthroughs use fixed sample ideas and do not save production data.
+
+Run `npm test` for offline coverage; run the opt-in hosted E2E test only after applying the migration to the intended test instance. Production deployment remains via the `study-release` branch.

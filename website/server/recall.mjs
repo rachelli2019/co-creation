@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { RECALL_PROMPT, RECALL_PROMPT_VERSION, RECALL_CATEGORIES, RECALL_FORMAT_INSTRUCTIONS, RECALL_DIFFICULTY, brainstormText } from './recall-prompt.mjs';
+import { RECALL_PROMPT, RECALL_PROMPT_VERSION, RECALL_CATEGORIES, RECALL_FORMAT_INSTRUCTIONS, brainstormText } from './recall-prompt.mjs';
+import { commitmentRequest, mockExtraction, sampledQuestions, createAttribution } from './commitments.mjs';
 
 export const questionSchema = {
   type: 'object', additionalProperties: false, required: ['questions'], properties: {
@@ -29,8 +30,8 @@ export function validateQuestions(value) {
 export const RECALL_MODEL = 'gpt-6.2-sol'; // Same model as the writing assistant; not overridable by env.
 export async function generateQuestions(story, env, fetchImpl = fetch, brainstorm = '') {
   if (!env.OPENAI_API_KEY) throw new Error('Recall generation is not configured');
-  const prompt = RECALL_PROMPT; // fixed in code (env RECALL_PROMPT is ignored so the brainstorm is always included)
-  if (!prompt.includes('[STORY]')) throw new Error('Recall prompt must contain [STORY]');
+  const prompt = RECALL_PROMPT; // Fixed in code so every participant receives the preregistered prompt.
+  if (!prompt.includes('[STORY]') || !prompt.includes('[BRAINSTORM]')) throw new Error('Recall prompt must contain [STORY] and [BRAINSTORM]');
   const model = RECALL_MODEL;
   const response = await fetchImpl('https://api.openai.com/v1/chat/completions', {
     method: 'POST', signal: AbortSignal.timeout(45000),
@@ -44,8 +45,7 @@ export async function generateQuestions(story, env, fetchImpl = fetch, brainstor
   const data = await response.json();
   const choice = data.choices?.[0];
   if (choice?.finish_reason !== 'stop' || choice.message?.refusal) throw new Error('Recall generation was incomplete or refused');
-  // Store each question's intended difficulty with it (never sent to participants).
-  const questions = validateQuestions(JSON.parse(choice.message.content)).map((q, i) => ({...q, difficulty: RECALL_DIFFICULTY[i]}));
+  const questions = validateQuestions(JSON.parse(choice.message.content));
   // Store the provider-reported model version (e.g. a dated snapshot) when available.
   return {questions, model: typeof data.model === 'string' && data.model ? data.model : model, prompt, promptVersion: RECALL_PROMPT_VERSION};
 }
@@ -105,14 +105,25 @@ async function loadBrainstorm(env, sessionId) {
   return typeof brainstorm === 'string' ? brainstorm : '';
 }
 const publicResult = record => ({id: record.id, simulated: record.simulated || false,
+  ...(record.responses ? {submittedScore: {generationId:record.id, ...record.responses, simulated:record.simulated || false}} : {}),
   questions: record.questions.map(({category, question, choices}, i) => ({id: `recall_${i + 1}`, category, question, choices: [...choices, 'None of the above']}))});
 
 // Shared by the Vercel function and the local Vite middleware. Secrets never reach the browser.
 export async function recallRequest(body, {env = process.env, allowPreview = false, generate = generateQuestions} = {}) {
-  if (!body || !['generate', 'status', 'score', 'save_record'].includes(body.action)) return {status: 400, data: {error: 'Invalid request'}};
+  if (!body || !['generate', 'status', 'score', 'save_record', 'prepare_commitments', 'commitment_questions', 'submit_commitments'].includes(body.action)) return {status: 400, data: {error: 'Invalid request'}};
   const preview = allowPreview && body.preview === true;
   if (body.preview && !preview) return {status: 403, data: {error: 'Preview is local only'}};
   try {
+    if (['prepare_commitments','commitment_questions','submit_commitments'].includes(body.action)) {
+      if (!preview) return await commitmentRequest(body,{env,database});
+      const record=previews.get(body.id);
+      if (body.action==='prepare_commitments') return {status:200,data:{status:'ready'}};
+      if (!record?.responses) return {status:409,data:{error:'Submit the recall quiz first'}};
+      record.commitment_extraction ||= mockExtraction();
+      if (body.action==='commitment_questions') return {status:200,data:record.commitment_attribution ? {status:'submitted',attribution:record.commitment_attribution} : {status:'ready',questions:sampledQuestions(record.commitment_extraction),simulated:true}};
+      try {record.commitment_attribution ||= createAttribution(record,body); return {status:200,data:{attribution:record.commitment_attribution}};}
+      catch(error) {return {status:400,data:{error:error.message}};}
+    }
     if (body.action === 'status') {
       if (preview || !/^[\da-f-]{36}$/i.test(body.sessionId || '')) return {status: 400, data: {error: 'Invalid session'}};
       const response = await database(env, `recall_generations?session_id=eq.${body.sessionId}&select=*`);
@@ -214,6 +225,8 @@ export async function recallRequest(body, {env = process.env, allowPreview = fal
     }
   } catch (error) {
     console.error('Recall operation failed:', error.message);
+    if (body.action === 'submit_commitments') return {status:503,data:{error:'Your idea responses could not be saved. Please retry. Your responses are retained on this page.'}};
+    if (body.action === 'commitment_questions' || body.action === 'prepare_commitments') return {status:503,data:{error:'The final idea questions could not be loaded. Please retry.'}};
     return {status: 503, data: {error: body.action === 'save_record' ? 'Your responses could not be saved. Please try again. Your responses are retained on this page.' : 'The story questions could not be prepared. Please contact the researcher. Your current answers are retained on this page.'}};
   }
 }

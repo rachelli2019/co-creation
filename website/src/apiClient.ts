@@ -33,7 +33,9 @@ export async function apiRequest(path: string, body: Record<string,unknown>, sig
   report(key);
   return result;
  } catch(error) {
-  report(key,`${label}: ${error instanceof Error ? error.message : 'Please retry.'}`);
+  // Commitment preparation is a background operation. Its own post-quiz panel
+  // handles retries/unavailability; do not alarm participants during recall.
+  if (action !== 'prepare_commitments') report(key,`${label}: ${error instanceof Error ? error.message : 'Please retry.'}`);
   throw error;
  }
 }

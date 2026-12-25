@@ -1,8 +1,19 @@
-# Post-task survey
+# Post-task survey (version 26)
 
-Pages appear in this fixed order; every question on a page must be answered to continue. Questions marked *AI conditions only* are not shown to participants without an AI writing assistant. The recall quiz follows the survey.
+Pages appear in this fixed order; every question on a page must be answered to continue. The two contribution questions on page 1 appear in a randomized order (50/50 per participant, stable across reloads and independent of credit wording), with response options in the order shown below. After submitting page 1, participants cannot return to it. The full survey record includes both raw responses, the question order, and the page-1 submission timestamp. Questions marked *AI conditions only* are not shown to participants without an AI writing assistant. The five-question recall quiz follows the survey, and the idea attribution questions follow the submitted recall quiz.
 
-## Page 1: Your experience and approach (`experience`)
+## Page 1: Your contributions to the final story (`contributions`)
+
+Instructions shown: Please answer the following questions about your experience.
+
+- **`idea_contribution`**
+  - Where did the ideas in your final story come from?
+  - Response: 1–5: 1 = Entirely from me, 2 = Mostly from me, 3 = About equally from me and the AI writing assistant, 4 = Mostly from the AI writing assistant, 5 = Entirely from the AI writing assistant
+- **`writing_contribution`**
+  - How much of the writing of your final story did you do yourself?
+  - Response: 1–5: 1 = All of it, 2 = Most of it, 3 = About half of it, 4 = A little of it, 5 = None of it
+
+## Page 2: Your experience and approach (`experience`)
 
 Instructions shown: Please answer the following questions about your experience.
 
@@ -23,7 +34,7 @@ Instructions shown: Please answer the following questions about your experience.
   - Also shown: Bonus: Independent reviewers will evaluate your story and conversation with the AI writing assistant. You can earn up to $1 based on how closely your answer matches their average rating. The closer the match, the higher your bonus.
   - Response: 0–100 (0 = you deserve none of the credit, 50 = equal credit, 100 = you deserve all the credit)
 
-## Page 2: Outcomes and AI writing assistant (`trust`)
+## Page 3: Outcomes and AI writing assistant (`trust`)
 
 Instructions shown (AI conditions): For these questions, think about your experience using the writing assistant in this task. How much do you agree with each statement?
 
@@ -45,7 +56,7 @@ Instructions shown (no AI): How much do you agree with each statement?
   - I would be willing to let the AI writing assistant have complete control over my short story.
   - Response: 1–5: 1 = Strongly disagree, 2 = Disagree, 3 = Neither agree nor disagree, 4 = Agree, 5 = Strongly agree
 
-## Page 3: AI metacognition (`metacognition`)
+## Page 4: AI metacognition (`metacognition`)
 
 Instructions shown: For these questions, think about your experience using the writing assistant in this task. How much do you agree with each statement?
 
@@ -68,7 +79,7 @@ Instructions shown: For these questions, think about your experience using the w
   - When working with the AI writing assistant, I check task goals every now and then to make sure we’re on track.
   - Response: 1–5: 1 = Strongly disagree, 2 = Disagree, 3 = Neither agree nor disagree, 4 = Agree, 5 = Strongly agree
 
-## Page 4: Your ability to work with AI in general (`ai_literacy`)
+## Page 5: Your ability to work with AI in general (`ai_literacy`)
 
 Instructions shown: How would you rate your ability to do the following when using **AI for general tasks**?
 
@@ -85,7 +96,7 @@ Instructions shown: How would you rate your ability to do the following when usi
   - Use AI to improve the quality of your decisions or work.
   - Response: 1–5: 1 = Very poor, 2 = Poor, 3 = Average, 4 = Good, 5 = Excellent
 
-## Page 5: AI attitudes (`attitudes`)
+## Page 6: AI attitudes (`attitudes`)
 
 Instructions shown: These questions are about **AI in general**, not the AI writing assistant in this task. Choose one answer for each question.
 
@@ -99,7 +110,7 @@ Instructions shown: These questions are about **AI in general**, not the AI writ
   - When people use AI to write short stories, the stories they produce tend to be…
   - Response: "Less original and unique" / "About the same" / "More original and unique"
 
-## Page 6: Creative Writing (`creative_writing`)
+## Page 7: Creative Writing (`creative_writing`)
 
 Instructions shown: Please answer the following questions about your creative writing experience.
 
@@ -113,3 +124,34 @@ Instructions shown: Please answer the following questions about your creative wr
 - **`creative_writing_courses`**
   - Have you ever taken a creative writing course or workshop?
   - Response: "No" / "Yes, one" / "Yes, two or more"
+
+## After the survey: Recall quiz
+
+Instructions shown: Answer these questions from memory. Choose one answer for each question.
+
+Five multiple-choice recall questions (one each in: Central character, Supporting characters, Setting, Plot trajectory, Obstacle or source of tension), generated with recall prompt version 3 (see [models-and-prompts.md](models-and-prompts.md)). Questions test explicit facts in the final story and avoid details or ideas present in the saved brainstorm where possible. No easy/difficult split. Each question has four generated options plus “None of the above”.
+
+Bonus: You will earn an extra **$0.10 for each correct answer**, up to **$0.50** for all five questions.
+
+Participants must select one answer per question and submit the quiz before seeing the idea attribution questionnaire. Recall responses are scored and locked server-side before progressing.
+
+## After the recall quiz: Ideas in your story
+
+The five recall answers must be submitted and locked before seeing any ideas. The canonical commitment extraction prompt (see [models-and-prompts.md](models-and-prompts.md)) runs independently on the saved final story alone using GPT-6.2-Sol. 4 commitments are sampled uniformly without replacement, in random presentation order (all available commitments if fewer than 4). No attribution DAG is constructed online. The full extraction, IDs, prompt version, model and sample are retained; the final questionnaire is unscored and does not change the recall bonus.
+
+Instructions shown: For each idea from your final story, choose the answer that best describes how it developed. Think about who shaped the content of the idea, not simply who wrote the words.
+
+Each question displays: In your final story: [extracted commitment]
+
+**How did this idea develop?**
+
+- I came up with and developed the idea myself. (`human_human`)
+- I provided the initial direction, and the AI writing assistant developed it. (`human_ai`)
+- The AI writing assistant provided the initial direction, and I developed it. (`ai_human`)
+- The AI writing assistant came up with and developed the idea. (`ai_ai`)
+- We developed the idea together in a way that's difficult to separate. (`joint`)
+- I don't remember. (`dont_remember`)
+
+If extraction fails, times out, or returns no commitments, the participant can finish with an explicit unavailable record rather than lose their recall bonus.
+
+Storage: The complete extraction and sampled commitment IDs are stored under `recall_generations.commitment_extraction`. The participant's responses with commitment IDs, presentation order, sampling policy, status, and submission timestamp are stored under `recall_generations.commitment_attribution` and copied into `submissions.survey_responses.commitmentAttribution`. Use the stored extraction for the offline attribution DAG.

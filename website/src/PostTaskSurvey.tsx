@@ -1,4 +1,6 @@
 import {useSessionDraft} from './useSessionDraft';
+import CommitmentAttributionSurvey from './CommitmentAttributionSurvey';
+import type {CommitmentAttribution} from './commitmentQuestions';
 import { useEffect, useState } from 'react';
 import { recallApi } from './recallApi';
 import { surveyPages, CREDIT_TEXT } from './surveyQuestions';
@@ -11,10 +13,12 @@ import type { AIAccess } from './writingConfig';
 type SurveyAnswer = string | number | number[];
 export type SurveyAnswers = Record<string, SurveyAnswer>;
 export interface RecallQuestion {id: string; category: string; question: string; choices: string[]}
-export interface RecallSet {id: string; questions: RecallQuestion[]; simulated: boolean}
+export interface RecallSet {id: string; questions: RecallQuestion[]; simulated: boolean; submittedScore?: RecallScore}
 export type RecallState = {status: 'loading'} | {status: 'error'; message: string} | {status: 'ready'; data: RecallSet};
 export interface RecallScore {generationId: string; answers: number[]; correct: boolean[]; score: number; total: number; bonusCents: number; simulated: boolean}
-export interface PostTaskResponse {version: string; creditVariant: CreditVariant | null; answers: SurveyAnswers; recall: RecallScore | {status: 'skipped_preview'}; pageThrough: boolean; surveySubmittedAt: string | null; pageOrder: string[]; questionOrder: string[]}
+export interface PostTaskResponse {version: string; creditVariant: CreditVariant | null; answers: SurveyAnswers; recall: RecallScore | {status: 'skipped_preview'}; pageThrough: boolean; surveySubmittedAt: string | null; contributionsSubmittedAt: string | null; commitmentAttribution?: CommitmentAttribution; pageOrder: string[]; questionOrder: string[]}
+const SURVEY_VERSION = '26';
+const CONTRIBUTION_DRAFT_VERSION = '25';
 
 // Renders **bold** and *italic* in survey text.
 const emphasize = (text: string) => text.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/).map((part, i) =>
@@ -42,10 +46,10 @@ function Question({question: q, value, setValue, number}: {question: SurveyQuest
         <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm mb-4"><span>0 = You deserve <strong>none</strong> of the credit</span><span>50 = Equal credit</span><span>100 = You deserve <strong>all</strong> the credit</span></div>
         <p className="mb-4 rounded-lg bg-indigo-50 p-4 text-sm text-gray-800"><strong>Bonus:</strong> Independent reviewers will evaluate your story and conversation with the AI writing assistant. You can earn up to <strong>$1</strong> based on how closely your answer matches their average rating. The closer the match, the higher your bonus.</p>
         <label className="flex gap-3 items-center">Your rating <input type="number" min="0" max="100" step="1" aria-label={plain(q.text)} value={scalarValue} onChange={e => setValue(e.target.value === '' ? '' : Number(e.target.value))} className="border rounded-lg p-2 w-24" /><span>out of 100</span></label>
-      </div> : <div className="flex flex-wrap gap-2">
-        {Array.from({length: q.max! - q.min! + 1}, (_, i) => q.min! + i).map((n, i) => <label key={n} className={`flex-1 min-w-20 cursor-pointer rounded-lg border p-3 text-center ${value === n ? 'border-indigo-600 bg-indigo-50' : 'border-gray-300'}`}>
-          <input type="radio" name={q.id} value={n} checked={value === n} onChange={() => setValue(n)} className="mr-2" />{n}
-          {q.labels?.[i] && <span className="block mt-2 text-xs text-gray-600">{q.labels[i]}</span>}
+      </div> : <div className={q.choiceLayout === 'vertical' ? 'flex flex-col gap-2' : 'flex flex-wrap gap-2'}>
+        {Array.from({length: q.max! - q.min! + 1}, (_, i) => q.min! + i).map((n, i) => <label key={n} className={`cursor-pointer rounded-lg border p-3 ${q.choiceLayout === 'vertical' ? 'flex items-start gap-3 text-left' : 'flex-1 min-w-20 text-center'} ${value === n ? 'border-indigo-600 bg-indigo-50' : 'border-gray-300'}`}>
+          <input type="radio" name={q.id} value={n} checked={value === n} onChange={() => setValue(n)} className={q.choiceLayout === 'vertical' ? 'mt-1 shrink-0' : 'mr-2'} />{q.choiceLayout !== 'vertical' && n}
+          {q.labels?.[i] && <span className={q.choiceLayout === 'vertical' ? 'text-sm text-gray-600' : 'block mt-2 text-xs text-gray-600'}>{q.labels[i]}</span>}
         </label>)}
       </div>}
   </fieldset>;
@@ -85,16 +89,28 @@ export default function PostTaskSurvey({hasAI, aiAccess, recall, preview, sessio
   const pageOrder = pages.map(p => p.id);
   const questionOrder = pages.flatMap(p => p.questions.map(q => q.id));
   const draftKey = !preview && sessionId ? `${sessionId}:survey` : null;
-  const [page, setPage] = useSessionDraft(draftKey && `${draftKey}:page`, 0);
+  // Do not restore a pre-v25 unsent page index or credit response after inserting a page.
+  // Retain submitted survey and quiz recovery keys.
+  const versionedDraftKey = draftKey && `${draftKey}:v${CONTRIBUTION_DRAFT_VERSION}`;
+  const [page, setPage] = useSessionDraft(versionedDraftKey && `${versionedDraftKey}:page`, 0);
   useEffect(() => { window.scrollTo(0, 0); }, [page]);
-  const [answers, setAnswers] = useSessionDraft<SurveyAnswers>(draftKey && `${draftKey}:answers`, {});
+  const [answers, setAnswers] = useSessionDraft<SurveyAnswers>(versionedDraftKey && `${versionedDraftKey}:answers`, {});
+  const [contributionsSubmittedAt, setContributionsSubmittedAt] = useSessionDraft<string | null>(versionedDraftKey && `${versionedDraftKey}:contributionsSubmittedAt`, null);
   const [recallAnswers, setRecallAnswers] = useSessionDraft<Record<string, number>>(draftKey && `${draftKey}:quiz`, {});
+  const [quizScore, setQuizScore] = useSessionDraft<RecallScore | null>(draftKey && `${draftKey}:quizScore`, null);
+  const generationId = recall.status === 'ready' ? recall.data.id : null;
+  // Independent background extraction starts while participants are still answering the survey/quiz.
+  useEffect(() => {
+    if (!generationId) return;
+    void recallApi({action:'prepare_commitments', sessionId, id:generationId, preview}).catch(()=>{});
+  }, [generationId, sessionId, preview]);
+  const savedScore = quizScore ?? (recall.status === 'ready' ? recall.data.submittedScore : undefined);
   const [saving, setSaving] = useState(false);
   const [surveySubmittedAt, setSurveySubmittedAt] = useSessionDraft<string | null>(draftKey && `${draftKey}:submitted`, null);
   const [error, setError] = useState('');
   // A submitted survey (also when restored by a recovery link in a new tab) goes straight to the quiz.
   useEffect(() => { if (surveySubmittedAt && page !== pages.length) setPage(pages.length); }, [surveySubmittedAt, page, pages.length, setPage]);
-  const isRecall = page === pages.length;
+  const isRecall = !!surveySubmittedAt || page === pages.length;
   const current = pages[page];
   const valid = isRecall ? recall.status === 'ready' && recall.data.questions.every(q => recallAnswers[q.id] !== undefined) : current.questions.every(q => {
     const v = answers[q.id];
@@ -106,22 +122,29 @@ export default function PostTaskSurvey({hasAI, aiAccess, recall, preview, sessio
   const canContinue = (valid && !waitingForVariant) || (isRecall && skip);
   async function next() {
     if (!canContinue) return;
-    if (!isRecall && page < pages.length - 1) {setPage(p => p + 1); return;}
+    if (!isRecall && page < pages.length - 1) {
+      if (current.id === 'contributions') setContributionsSubmittedAt(new Date().toISOString());
+      setPage(p => p + 1);
+      return;
+    }
     if (saving) return;
     setSaving(true); setError('');
     try {
       if (!isRecall) {
         const submittedAt = new Date().toISOString();
-        await recallApi({action: 'save_record', kind: 'survey', preview, sessionId, payload: {version: '24', creditVariant, pageOrder, questionOrder, answers, submittedAt, pageThrough: skip}});
+        await recallApi({action: 'save_record', kind: 'survey', preview, sessionId, payload: {version: SURVEY_VERSION, creditVariant, pageOrder, questionOrder, answers, contributionsSubmittedAt, submittedAt, pageThrough: skip}});
         setSurveySubmittedAt(submittedAt);
         setPage(pages.length);
         return;
       }
       const scored = skip && !valid ? {status: 'skipped_preview' as const} : await recallApi({action: 'score', preview, sessionId, id: recall.status === 'ready' ? recall.data.id : '', answers: recall.status === 'ready' ? recall.data.questions.map(q => recallAnswers[q.id]) : []}) as RecallScore;
-      await onSubmit({version: '24', creditVariant, pageOrder, questionOrder, answers, recall: scored, pageThrough: skip, surveySubmittedAt});
+      if ('generationId' in scored) {setQuizScore(scored); return;}
+      await onSubmit({version: SURVEY_VERSION, creditVariant, pageOrder, questionOrder, answers, contributionsSubmittedAt, recall: scored, pageThrough: skip, surveySubmittedAt});
     } catch (e) {setError(e instanceof Error ? e.message : 'Unable to save. Please try again.');}
     finally {setSaving(false);}
   }
+  // The saved score is the only route into idea attribution; the recall quiz is no longer shown.
+  if (isRecall && savedScore) return <CommitmentAttributionSurvey sessionId={sessionId} generationId={savedScore.generationId} preview={preview} onSubmit={commitmentAttribution => onSubmit({version:SURVEY_VERSION, creditVariant, pageOrder, questionOrder, answers, contributionsSubmittedAt, recall:savedScore, commitmentAttribution, pageThrough:skip, surveySubmittedAt})}/>;
   return <div className="min-h-screen bg-gray-50 py-8 px-4"><main className="max-w-3xl mx-auto bg-white rounded-2xl p-6 sm:p-8 shadow">
     {!isRecall && <p className="text-sm text-gray-500 mb-2">Page {page + 1} of {pages.length}</p>}
     <h1 className="text-2xl font-semibold mb-3">{isRecall ? 'Quiz' : 'Survey'}</h1>
@@ -141,8 +164,8 @@ export default function PostTaskSurvey({hasAI, aiAccess, recall, preview, sessio
     </div>
     {error && <p role="alert" className="text-red-700 mt-6">{error}</p>}
     <div className="flex justify-between items-center mt-8 gap-4">
-      <button hidden={isRecall} disabled={page === 0 || saving} className="border rounded-lg px-4 py-2 disabled:opacity-40" onClick={() => setPage(p => p - 1)}>Back</button>
-      <button disabled={!canContinue || saving} className="bg-black text-white rounded-lg px-5 py-2 disabled:bg-gray-300" onClick={next}>{saving ? 'Saving…' : isRecall ? 'Submit quiz' : page === pages.length - 1 ? 'Submit survey' : 'Continue'}</button>
+      <button hidden={isRecall} disabled={page <= 1 || saving} className="border rounded-lg px-4 py-2 disabled:opacity-40" onClick={() => setPage(p => p - 1)}>Back</button>
+      <button disabled={!canContinue || saving} className="bg-black text-white rounded-lg px-5 py-2 disabled:bg-gray-300" onClick={next}>{saving ? 'Saving…' : isRecall ? 'Submit quiz' : current.id === 'contributions' ? 'Submit answers' : page === pages.length - 1 ? 'Submit survey' : 'Continue'}</button>
     </div>
     {!canContinue && <p className="text-sm text-gray-500 mt-3">Please answer every question on this page to continue.</p>}
   </main></div>;

@@ -98,21 +98,43 @@ async function runCondition(condition){ // in PROLIFIC mode the server assigns t
  let variant;
  await step('credit wording assigned once and stable',async()=>{variant=(await c.call('/api/study',{action:'credit_variant'})).variant;assert.ok(['unprimed','idea_primed'].includes(variant));assert.equal((await c.call('/api/study',{action:'credit_variant'})).variant,variant);});
  const gen=c.call('/api/recall',{action:'generate',story:finalText});
- await c.call('/api/recall',{action:'save_record',kind:'survey',payload:{version:'24',creditVariant:'tampered',answers:{synthetic:true,credit:50},submittedAt:new Date().toISOString()}});
+ await c.call('/api/recall',{action:'save_record',kind:'survey',payload:{version:'26',creditVariant:'tampered',answers:{synthetic:true,credit:50,idea_contribution:2,writing_contribution:3},submittedAt:new Date().toISOString()}});
  let quiz,record;
- await step('quiz: real Sol generation with brainstorm prompt v2 and stored difficulty',async()=>{
+ await step('quiz: real Sol generation with brainstorm-avoidance prompt v3',async()=>{
   quiz=await gen;assert.equal(quiz.questions.length,5);
   for(const q of quiz.questions){assert.equal(q.choices.length,5);assert.equal(q.choices[4],'None of the above');assert.equal(q.correctIndex,undefined);assert.equal(q.difficulty,undefined);}
   record=(await rows(`recall_generations?session_id=eq.${sid}&select=*`))[0];
-  assert.ok(record.model.startsWith(MODEL),record.model);assert.equal(record.promptVersion,'2');assert.equal(record.status,'ready');
-  assert.deepEqual(record.questions.map(q=>q.difficulty),['easy','easy','difficult','difficult','difficult']);
+  assert.ok(record.model.startsWith(MODEL),record.model);assert.equal(record.promptVersion,'3');assert.equal(record.status,'ready');
+  assert.ok(record.questions.every(q=>q.difficulty===undefined));
  });
- await step('quiz scoring with easy/difficult breakdown',async()=>{
+ const preparing=c.call('/api/recall',{action:'prepare_commitments'});
+ await step('idea questions are inaccessible before recall submission',async()=>{
+  await c.call('/api/recall',{action:'commitment_questions'},409);
+ });
+ await step('quiz scoring',async()=>{
   const s=await c.call('/api/recall',{action:'score',id:quiz.id,answers:record.questions.map(q=>q.correctIndex)});
-  assert.equal(s.score,5);assert.deepEqual(s.byDifficulty,{easy:{score:2,total:2},difficult:{score:3,total:3}});
+  assert.equal(s.score,5);assert.equal(s.byDifficulty,undefined);
+ });
+ await step('complete extraction stored, sampled uniformly and idea responses immutable',async()=>{
+  assert.deepEqual(await preparing,{status:'ready'});
+  const {commitment_extraction:x}=(await rows(`recall_generations?session_id=eq.${sid}&select=commitment_extraction`))[0];
+  assert.ok(x.model.startsWith(MODEL));assert.equal(x.requestedModel,MODEL);
+  assert.equal(Object.keys(x.commitments).length,6);assert.equal(x.samplingPolicy,'uniform_without_replacement');
+  const flat=Object.values(x.commitments).flat();assert.ok(flat.length>=4);
+  const ideas=await c.call('/api/recall',{action:'commitment_questions'});
+  assert.equal(ideas.status,'ready');assert.equal(ideas.questions.length,4);
+  assert.deepEqual(ideas.questions.map(q=>q.id),x.sampledIds);
+  assert.equal(new Set(x.sampledIds).size,4);
+  for(const q of ideas.questions)assert.equal(q.commitment,flat.find(c=>c.commitment_id===q.id).commitment);
+  assert.deepEqual(await c.call('/api/recall',{action:'commitment_questions'}),ideas);
+  await c.call('/api/study',{action:'finish'},403);
+  const answers=ideas.questions.map(q=>({commitmentId:q.id,response:'human_ai'}));
+  const response=await c.call('/api/recall',{action:'submit_commitments',answers});
+  assert.deepEqual(response.attribution.answers,answers);
+  assert.deepEqual(await c.call('/api/recall',{action:'submit_commitments',answers:answers.map(a=>({...a,response:'ai_ai'}))}),response);
  });
  await step('survey saved with server-assigned credit wording (client value ignored)',async()=>{const r=(await rows(`study_records?session_id=eq.${sid}&kind=eq.survey&select=payload`))[0];assert.equal(r.payload.creditVariant,variant);});
- await step('finish stores submission',async()=>{const f=await c.call('/api/study',{action:'finish',attentionMeta:{synthetic:true}});if(PROLIFIC)assert.ok(f.completionCode,'Prolific ending must show the completion code');const sub=await rows(`submissions?session_id=eq.${sid}&select=final_text`);assert.equal(sub.length,1);assert.equal(sub[0].final_text,finalText);});
+ await step('finish stores submission',async()=>{const f=await c.call('/api/study',{action:'finish',attentionMeta:{synthetic:true}});if(PROLIFIC)assert.ok(f.completionCode,'Prolific ending must show the completion code');const sub=await rows(`submissions?session_id=eq.${sid}&select=final_text,survey_responses`);assert.equal(sub.length,1);assert.equal(sub[0].final_text,finalText);assert.equal(sub[0].survey_responses.commitmentAttribution.answers.length,4);assert.equal(sub[0].survey_responses.quiz.score,5);});
  await step('time used per section saved',async()=>{const s=(await rows(`sessions?id=eq.${sid}&select=section_seconds,brainstorm_started_at,final_submitted_at`))[0];
   assert.ok(s.brainstorm_started_at,'no brainstorm start');assert.ok(s.final_submitted_at,'no final submission time');
   for(const k of ['brainstorm','rough','final'])assert.equal(typeof s.section_seconds?.[k]?.used,'number',`${k} not timed`);

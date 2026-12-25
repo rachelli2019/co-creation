@@ -1,6 +1,7 @@
 import {sameOrigin,requireSession,readSession} from './study-auth.mjs';
 import {studyRequest} from './study.mjs';
 import {recallRequest,mockQuestions,scoreQuestions} from './recall.mjs';
+import {mockExtraction,sampledQuestions,createAttribution} from './commitments.mjs';
 export async function dispatch(path,body,req,env,allowPreview=false,onDelta=null) {
  if (!sameOrigin(req)) return {status:403,data:{error:'Cross-site requests are not allowed'}};
  if(path==='/api/study') return studyRequest(body,{env,cookie:req.headers.cookie,secure:!allowPreview,onDelta});
@@ -11,6 +12,12 @@ export async function dispatch(path,body,req,env,allowPreview=false,onDelta=null
   const questions=mockQuestions();
   if(body.action==='generate') return {status:200,data:{id,simulated:true,questions:questions.map((q,i)=>({id:`recall_${i+1}`,category:q.category,question:q.question,choices:[...q.choices,'None of the above']}))}};
   if(body.action==='save_record') return {status:200,data:{saved:true,simulated:true}};
+  if(body.action==='prepare_commitments') return {status:200,data:{status:'ready'}};
+  if(body.action==='commitment_questions' && body.id===id) return {status:200,data:{status:'ready',questions:sampledQuestions(mockExtraction()),simulated:true}};
+  if(body.action==='submit_commitments' && body.id===id) {
+   try {return {status:200,data:{attribution:createAttribution({commitment_extraction:mockExtraction()},body)}};}
+   catch(error){return {status:400,data:{error:error.message}};}
+  }
   if(body.action==='score' && body.id===id) {
    try {const scored=scoreQuestions(questions,body.answers);return {status:200,data:{...scored,generationId:id,bonusCents:scored.score*10,simulated:true,submittedAt:new Date().toISOString()}};}
    catch {return {status:400,data:{error:'Answer all five questions'}};}

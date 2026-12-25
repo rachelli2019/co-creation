@@ -1,4 +1,4 @@
-// Generates, from the deployed code:
+// Generates, from the current study code:
 //   docs/models-and-prompts.md  - the LLM prompts and models
 //   docs/survey.md           - the full post-task survey
 // Usage (from website/): node scripts/export-docs.mjs           -> writes the file
@@ -9,8 +9,10 @@ import {WRITING_PROMPT} from '../server/writing-prompt.mjs';
 import {NOUNS, NOUN_PROMPT, NOUN_PROMPT_VERSION} from '../server/random-noun.mjs';
 import {RECALL_PROMPT, RECALL_PROMPT_VERSION, RECALL_CATEGORIES, RECALL_FORMAT_INSTRUCTIONS} from '../server/recall-prompt.mjs';
 import {RECALL_MODEL} from '../server/recall.mjs';
+import {COMMITMENT_MODEL, COMMITMENT_PROMPT_VERSION, SAMPLE_SIZE} from '../server/commitments.mjs';
 import {WRITING_MODEL} from '../server/study.mjs';
 import {surveyPages, CREDIT_TEXT} from '../src/surveyQuestions.ts';
+import {COMMITMENT_INTRO, COMMITMENT_OPTIONS, COMMITMENT_QUESTION} from '../src/commitmentQuestions.ts';
 
 const out = fileURLToPath(new URL('../../docs/models-and-prompts.md', import.meta.url));
 // Attribution method prompts live verbatim in prompts/attribution-method/ (copied from IdeaAttribution/prompts/method_final).
@@ -19,9 +21,11 @@ const attributionModels = JSON.parse(readFileSync(new URL('models.json', attribu
 const promptFile = name => readFileSync(new URL(name, attributionDir), 'utf8').replace(/\n+$/, '');
 // Fence long enough to contain any backtick runs inside the prompt (the DAG user prompt has its own ``` blocks).
 const fenced = text => { const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(m => m[0].length + 1))); return `${fence}text\n${text}\n${fence}`; };
-const attributionStep = (title, key) => { const step = attributionModels[key]; return `### ${title}
+const attributionStep = (title, key, runtimeNote) => { const step = attributionModels[key]; return `### ${title}
 
 Model: \`${step.model}\`
+
+${runtimeNote}
 
 System prompt (\`prompts/attribution-method/${step.system}\`):
 
@@ -31,7 +35,7 @@ User prompt (\`prompts/attribution-method/${step.user}\`):
 
 ${fenced(promptFile(step.user))}`; };
 const block = text => '```text\n' + text + '\n```';
-// The user message exactly as sent: placeholders filled with the labeled outline and the final story.
+// The user message exactly as sent: placeholders filled with the labeled outline and final story.
 const recallUser = RECALL_PROMPT.replace('[BRAINSTORM]', '<brainstorm>\n{participant outline, one line per filled field: Quick ideas / Main character / Setting / Conflict / Resolution / Plot}\n</brainstorm>').replace('[STORY]', '<story>\n{participant final story}\n</story>');
 
 const doc = `# LLM prompts and models
@@ -60,6 +64,8 @@ In both writing-assistant conditions the participant's messages are the user tur
 
 Model: \`${RECALL_MODEL}\` (OpenAI Chat Completions, reasoning effort low, structured JSON output)
 
+Version ${RECALL_PROMPT_VERSION} uses the original five-question difficulty, with no easy/difficult split. The stored participant brainstorm is included as context so questions avoid its details where possible. The application adds “None of the above” as the fifth choice for each question.
+
 System prompt (version \`${RECALL_PROMPT_VERSION}\`):
 
 ${block(`${RECALL_FORMAT_INSTRUCTIONS}\nCategories: ${RECALL_CATEGORIES.join(', ')}`)}
@@ -70,13 +76,14 @@ ${block(recallUser)}
 
 ## 4. Attribution Method
 
-${attributionStep('4a. Idea extraction', 'idea_extraction')}
+${attributionStep('4a. Idea extraction (online, before idea attribution questionnaire)', 'idea_extraction', `Survey v26 runs this exact prompt on the immutable final story alone using \`${COMMITMENT_MODEL}\` (OpenAI Chat Completions, reasoning effort low, structured JSON output). Prompt version (SHA-256 of the two prompt templates): \`${COMMITMENT_PROMPT_VERSION}\`. The full six-field output is stored in \`recall_generations.commitment_extraction.commitments\` for reuse in offline DAG construction; ${SAMPLE_SIZE} commitments are sampled uniformly without replacement in a random presentation order. They are not revealed until the recall quiz has been submitted.`)}
 
-${attributionStep('4b. Graph construction', 'graph_construction')}
+${attributionStep('4b. Graph construction (offline)', 'graph_construction', 'Use the stored online commitment extraction unchanged, retaining its original commitment IDs. The participant questionnaire does not run or depend on this DAG construction.')}
 `;
 const surveyOut = fileURLToPath(new URL('../../docs/survey.md', import.meta.url));
 // Extra text displayed with the credit question, read from the component so it stays in sync.
 const surveySource = readFileSync(fileURLToPath(new URL('../src/PostTaskSurvey.tsx', import.meta.url)), 'utf8');
+const surveyVersion = surveySource.match(/const SURVEY_VERSION = '([^']+)'/)[1];
 const plainText = html => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 const creditExtras = ['Rate from 0 to 100', '<strong>Bonus:</strong>'].map(marker => plainText(surveySource.match(new RegExp(`<p[^>]*>(${marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*?)</p>`))[1]));
 const scale = q => q.kind === 'credit' ? '0–100 (0 = you deserve none of the credit, 50 = equal credit, 100 = you deserve all the credit)'
@@ -92,15 +99,41 @@ const question = q => {
   lines.push(`  - Response: ${scale(q)}`);
   return lines.join('\n');
 };
-const surveyDoc = `# Post-task survey
+const surveyDoc = `# Post-task survey (version ${surveyVersion})
 
-Pages appear in this fixed order; every question on a page must be answered to continue. Questions marked *AI conditions only* are not shown to participants without an AI writing assistant. The recall quiz follows the survey.
+Pages appear in this fixed order; every question on a page must be answered to continue. The two contribution questions on page 1 appear in a randomized order (50/50 per participant, stable across reloads and independent of credit wording), with response options in the order shown below. After submitting page 1, participants cannot return to it. The full survey record includes both raw responses, the question order, and the page-1 submission timestamp. Questions marked *AI conditions only* are not shown to participants without an AI writing assistant. The five-question recall quiz follows the survey, and the idea attribution questions follow the submitted recall quiz.
 
 ${surveyPages.map((page, i) => [
   `## Page ${i + 1}: ${page.title} (\`${page.id}\`)`,
   page.aiIntro ? `Instructions shown (AI conditions): ${page.aiIntro}\n\nInstructions shown (no AI): ${page.intro}` : `Instructions shown: ${page.intro || 'Please answer the following questions about your experience.'}`,
   page.questions.map(question).join('\n'),
 ].join('\n\n')).join('\n\n')}
+
+## After the survey: Recall quiz
+
+Instructions shown: Answer these questions from memory. Choose one answer for each question.
+
+Five multiple-choice recall questions (one each in: ${RECALL_CATEGORIES.join(', ')}), generated with recall prompt version ${RECALL_PROMPT_VERSION} (see [models-and-prompts.md](models-and-prompts.md)). Questions test explicit facts in the final story and avoid details or ideas present in the saved brainstorm where possible. No easy/difficult split. Each question has four generated options plus “None of the above”.
+
+Bonus: You will earn an extra **$0.10 for each correct answer**, up to **$0.50** for all five questions.
+
+Participants must select one answer per question and submit the quiz before seeing the idea attribution questionnaire. Recall responses are scored and locked server-side before progressing.
+
+## After the recall quiz: Ideas in your story
+
+The five recall answers must be submitted and locked before seeing any ideas. The canonical commitment extraction prompt (see [models-and-prompts.md](models-and-prompts.md)) runs independently on the saved final story alone using GPT-6.2-Sol. ${SAMPLE_SIZE} commitments are sampled uniformly without replacement, in random presentation order (all available commitments if fewer than ${SAMPLE_SIZE}). No attribution DAG is constructed online. The full extraction, IDs, prompt version, model and sample are retained; the final questionnaire is unscored and does not change the recall bonus.
+
+Instructions shown: ${COMMITMENT_INTRO}
+
+Each question displays: In your final story: [extracted commitment]
+
+**${COMMITMENT_QUESTION}**
+
+${COMMITMENT_OPTIONS.map(o=>`- ${o.text} (\`${o.id}\`)`).join('\n')}
+
+If extraction fails, times out, or returns no commitments, the participant can finish with an explicit unavailable record rather than lose their recall bonus.
+
+Storage: The complete extraction and sampled commitment IDs are stored under \`recall_generations.commitment_extraction\`. The participant's responses with commitment IDs, presentation order, sampling policy, status, and submission timestamp are stored under \`recall_generations.commitment_attribution\` and copied into \`submissions.survey_responses.commitmentAttribution\`. Use the stored extraction for the offline attribution DAG.
 `;
 const files = [[out, doc], [surveyOut, surveyDoc]];
 if (process.argv.includes('--check')) {
